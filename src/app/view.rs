@@ -159,7 +159,7 @@ impl Sorter {
             let palette = wiz_ui::palette(ui.ctx());
             icons::show(ui, Icon::Folder, 44.0, palette.accent);
             ui.add_space(12.0);
-            parts::heading(ui, "Which folder is a mess?");
+            parts::heading(ui, "Which folder needs sorting?");
             ui.add_space(4.0);
             let text =
                 "Drop it here or choose it. You see where every file goes before anything moves.";

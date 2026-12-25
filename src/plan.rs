@@ -147,7 +147,9 @@ impl Written {
                     .map(|entry| (self::key(&entry.path()), entry.path()))
                     .collect()
             });
-            folder = if wanted.is_dir() {
+            // Windows and macOS find `music` when asked for `Music`.
+            let exact = !cfg!(any(windows, target_os = "macos"));
+            folder = if exact && wanted.is_dir() {
                 wanted
             } else {
                 there.get(&key).cloned().unwrap_or(wanted)

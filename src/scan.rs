@@ -212,7 +212,10 @@ pub fn refuse(folder: &Path) -> Option<String> {
     let inside = system.iter().any(|system: &PathBuf| {
         folder.starts_with(system.canonicalize().unwrap_or_else(|_| system.clone()))
     });
-    if inside || folder.parent().is_none() {
+    // Windows and macOS keep each person's temporary files in a system folder.
+    let temporary = std::env::temp_dir().canonicalize();
+    let temporary = temporary.is_ok_and(|temp| folder != temp && folder.starts_with(temp));
+    if (inside && !temporary) || folder.parent().is_none() {
         return Some("This folder belongs to the system. Choose one with your own files.".into());
     }
     let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })?;
