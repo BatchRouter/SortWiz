@@ -456,6 +456,6 @@ mod tests {
         assert_eq!(facts.known("title"), Some("Rent & more"));
         assert_eq!(facts.known("author"), Some("Eva"));
         assert_eq!(facts.known("document type"), Some("Contracts"));
-        assert_eq!(facts.from_time("date").as_deref(), Some("2024-07-12"));
+        assert_eq!(facts.by_time("date").as_deref(), Some("2024-07-12"));
     }
 }

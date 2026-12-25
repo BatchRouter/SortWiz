@@ -118,7 +118,7 @@ impl Facts {
         self.known.get(name).map(String::as_str)
     }
 
-    fn from_time(&self, name: &str) -> Option<String> {
+    fn by_time(&self, name: &str) -> Option<String> {
         let When { time, clock, .. } = self.when?;
         let format = match name {
             "year" => "%Y",
@@ -159,7 +159,7 @@ impl Item {
                 .facts
                 .known(name)
                 .map(str::to_owned)
-                .or_else(|| self.facts.from_time(name)),
+                .or_else(|| self.facts.by_time(name)),
         }
     }
 }
@@ -438,10 +438,10 @@ pub mod tests {
         let mut facts = Facts::default();
         facts.date(day("2024-01-02 03:04"), true, Source::Inside);
         facts.date(day("2023-01-02 03:04"), true, Source::Disk);
-        assert_eq!(facts.from_time("date").unwrap(), "2024-01-02");
+        assert_eq!(facts.by_time("date").unwrap(), "2024-01-02");
         facts.date(day("1970-01-01 00:00"), true, Source::Sidecar);
-        assert_eq!(facts.from_time("time").unwrap(), "03.04.00");
-        assert_eq!(facts.from_time("month name").unwrap(), "January");
+        assert_eq!(facts.by_time("time").unwrap(), "03.04.00");
+        assert_eq!(facts.by_time("month name").unwrap(), "January");
     }
 
     #[test]
