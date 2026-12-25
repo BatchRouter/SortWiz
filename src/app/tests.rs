@@ -161,6 +161,15 @@ fn a_plan_that_takes_long_is_not_given_up() {
 }
 
 #[test]
+fn a_chosen_project_gets_a_warning() {
+    let mut window = window(&["Cargo.toml", "src/main.rs"]);
+    window.until("the plan", |sorter| sorter.ready());
+    assert!(window.sorter.caution.is_some());
+    // It is a warning. The person decides.
+    assert_eq!(window.sorter.tree.count(), 2);
+}
+
+#[test]
 fn an_undo_with_problems_says_so() {
     let mut window = window(&["a.zip", "b.zip"]);
     window.until("the plan", |sorter| sorter.ready());

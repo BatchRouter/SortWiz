@@ -81,6 +81,7 @@ struct LookUp {
 struct Read {
     items: Vec<Item>,
     left: Vec<(PathBuf, Left)>,
+    caution: Option<&'static str>,
 }
 
 enum Message {
@@ -112,6 +113,8 @@ pub struct Sorter {
     read: bool,
     items: Arc<Vec<Item>>,
     left: Vec<(PathBuf, Left)>,
+    /// Why this folder may be better left alone.
+    caution: Option<&'static str>,
     looking_up: Option<Arc<LookUp>>,
     /// The services the items on the screen were read with.
     asked: Online,
@@ -157,6 +160,7 @@ impl Sorter {
             read: false,
             items: Arc::default(),
             left: Vec::new(),
+            caution: None,
             looking_up: None,
             asked: Online::default(),
             notes: Vec::new(),
@@ -230,6 +234,7 @@ impl Sorter {
         self.read = false;
         self.items = Arc::default();
         self.left.clear();
+        self.caution = None;
         self.notes.clear();
         self.plan = Plan::default();
         self.tree = Tree::default();
@@ -245,6 +250,7 @@ impl Sorter {
                 Read {
                     items,
                     left: found.left,
+                    caution: scan::caution(&root),
                 },
             )
         });
@@ -267,6 +273,7 @@ impl Sorter {
                     self.read = true;
                     self.items = Arc::new(read.items);
                     self.left = read.left;
+                    self.caution = read.caution;
                     self.wanted += 1;
                     self.look_up();
                 }

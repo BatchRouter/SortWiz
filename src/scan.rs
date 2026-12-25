@@ -218,11 +218,48 @@ pub fn refuse(folder: &Path) -> Option<String> {
     if (inside && !temporary) || folder.parent().is_none() {
         return Some("This folder belongs to the system. Choose one with your own files.".into());
     }
+    let home = home()?;
+    if home.starts_with(&folder) {
+        return Some(
+            "Programs keep their settings here. Choose a folder inside it, such as Downloads."
+                .into(),
+        );
+    }
+    (!temporary && in_settings(&folder, &home))
+        .then(|| "Programs keep their settings here. Choose one with your own files.".into())
+}
+
+fn home() -> Option<PathBuf> {
     let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })?;
-    let home = PathBuf::from(home).canonicalize().ok()?;
-    home.starts_with(&folder).then(|| {
-        "Programs keep their settings here. Choose a folder inside it, such as Downloads.".into()
-    })
+    PathBuf::from(home).canonicalize().ok()
+}
+
+/// Whether it is or is in a folder such as `~/.ssh`.
+fn in_settings(folder: &Path, home: &Path) -> bool {
+    let inside = folder.strip_prefix(home).ok();
+    let first = inside.and_then(|inside| inside.iter().next());
+    first.is_some_and(|first| first.to_string_lossy().starts_with('.'))
+}
+
+/// What to know before this folder is sorted. Folders inside it that are
+/// projects stay whole by themselves, but this one was chosen.
+pub fn caution(folder: &Path) -> Option<&'static str> {
+    let folder = folder.canonicalize().ok()?;
+    let home = home();
+    let is_part = folder
+        .ancestors()
+        // A disk or the home folder is no project, whatever lies in it.
+        .take_while(|part| part.parent().is_some() && Some(*part) != home.as_deref())
+        .any(|part| {
+            let entries = fs::read_dir(part).into_iter().flatten().flatten();
+            let names: Vec<_> = entries
+                .map(|entry| name(&entry.path()).to_lowercase())
+                .collect();
+            is_project(&names)
+        });
+    is_part.then_some(
+        "This looks like a project or program, or a part of one. It may not work any more after sorting.",
+    )
 }
 
 /// The first folder below `base` that is a link to a place outside of it. An
@@ -721,5 +758,26 @@ mod tests {
         assert!(refuse(Path::new("/usr/bin")).is_some());
         let own = tempfile::tempdir().unwrap();
         assert_eq!(refuse(own.path()), None);
+    }
+
+    #[test]
+    fn settings_folders_are_refused() {
+        let home = Path::new("/home/me");
+        for (folder, refused) in [
+            ("/home/me/.ssh", true),
+            ("/home/me/.config/x", true),
+            ("/home/me/Downloads/.x", false),
+            ("/disk/.x", false),
+        ] {
+            assert_eq!(in_settings(Path::new(folder), home), refused, "{folder}");
+        }
+    }
+
+    #[test]
+    fn a_project_that_was_chosen_gets_a_warning() {
+        let folder = folder(&["code/.git/HEAD", "code/src/main.rs", "plain/a.txt"]);
+        let caution = |name: &str| caution(&folder.path().join(name));
+        assert!(caution("code").is_some() && caution("code/src").is_some());
+        assert_eq!(caution("plain"), None);
     }
 }

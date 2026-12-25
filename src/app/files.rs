@@ -17,6 +17,9 @@ const STEP: f32 = 18.0;
 impl Sorter {
     pub(super) fn preview(&mut self, ui: &mut Ui) {
         self.cut_off_note(ui);
+        if let Some(caution) = self.caution {
+            parts::warning(ui, caution);
+        }
         for problem in &self.plan.problems {
             parts::warning(ui, problem);
         }
