@@ -379,6 +379,7 @@ impl Sorter {
         }
         match work::begin(
             &self.plan,
+            &self.items,
             &root,
             &target,
             self.settings.keep,

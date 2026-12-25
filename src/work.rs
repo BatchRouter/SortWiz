@@ -10,13 +10,14 @@ use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::UNIX_EPOCH;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use copywiz_core::{Live, Options};
 use serde::{Deserialize, Serialize};
 use wiz_ui::transfer::Amount;
 
-use crate::plan::{Plan, key, same_content};
+use crate::facts::Item;
+use crate::plan::{self, Plan, key, same_content};
 use crate::scan;
 use crate::settings::write_new;
 
@@ -54,6 +55,10 @@ pub struct Move {
     /// Milliseconds since 1970. Together with the size it tells whether the
     /// file is still the same one.
     changed: i64,
+    /// For an extra copy: the file it belongs to, and the one with the same
+    /// content that stays.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    extra: Option<[PathBuf; 2]>,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -140,21 +145,31 @@ pub fn history(history: &Path) -> Vec<Run> {
 /// Writes the plan down as the list of steps that carries it out.
 pub fn begin(
     plan: &Plan,
+    items: &[Item],
     root: &Path,
     target: &Path,
     keep: bool,
     history: &Path,
 ) -> Result<Run, String> {
     let mut wanted = Vec::new();
-    for (from, to) in plan.entries.iter().flat_map(|entry| &entry.moves) {
-        // A file that went away since the preview is left out.
-        if let Ok(meta) = fs::symlink_metadata(from) {
-            wanted.push(Move {
-                from: from.clone(),
-                to: to.clone(),
-                size: meta.len(),
-                changed: changed(&meta),
-            });
+    for entry in plan.moving() {
+        let group = &items[entry.item].group;
+        let extra = match &entry.state {
+            plan::State::Extra(original) => Some([group.main.path.clone(), original.clone()]),
+            _ => None,
+        };
+        for (file, (from, to)) in group.files().zip(&entry.moves) {
+            // A file that went away since the preview is left out.
+            if fs::symlink_metadata(from).is_ok() {
+                wanted.push(Move {
+                    from: from.clone(),
+                    to: to.clone(),
+                    // As it was for the preview, so a later change shows.
+                    size: file.size,
+                    changed: millis(file.changed),
+                    extra: extra.clone(),
+                });
+            }
         }
     }
     let moves = if keep { wanted } else { in_order(wanted) };
@@ -176,7 +191,7 @@ pub fn begin(
     };
     let write = || -> io::Result<Run> {
         fs::create_dir_all(history)?;
-        let now = std::time::SystemTime::now()
+        let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default();
         let mut id = now.as_secs();
@@ -264,7 +279,10 @@ fn in_order(moves: Vec<Move>) -> Vec<Move> {
 }
 
 fn changed(meta: &Metadata) -> i64 {
-    let time = meta.modified().unwrap_or(UNIX_EPOCH);
+    millis(meta.modified().unwrap_or(UNIX_EPOCH))
+}
+
+fn millis(time: SystemTime) -> i64 {
     match time.duration_since(UNIX_EPOCH) {
         Ok(after) => after.as_millis() as i64,
         Err(before) => -(before.duration().as_millis() as i64),
@@ -381,6 +399,7 @@ fn walk(steps: &[Move], back: bool, run: &Run, control: &Control) -> (Outcome, V
     }
     let mut done = vec![false; steps.len()];
     let mut synced = BTreeSet::new();
+    let mut extras = Extras::new(steps);
     let mut at = 0;
     while at < order.len() {
         // Files that trade places begin with one that steps aside, and end
@@ -402,6 +421,9 @@ fn walk(steps: &[Move], back: bool, run: &Run, control: &Control) -> (Outcome, V
             continue;
         }
         let result = match part[..] {
+            [step] if !back && !extras.hold(step) => {
+                Err("Its other copy is gone or changed, so it was left where it is.".into())
+            }
             [step] => one(step, back, run, control),
             _ => circle(&part, back, run, control),
         };
@@ -428,6 +450,35 @@ fn walk(steps: &[Move], back: bool, run: &Run, control: &Control) -> (Outcome, V
         sync_folder(folder);
     }
     (outcome, done)
+}
+
+/// Looks whether extra copies still have the file that they are a copy of.
+struct Extras<'a> {
+    /// Where the files of this run go.
+    ways: HashMap<&'a Path, &'a Path>,
+    seen: HashMap<&'a [PathBuf; 2], bool>,
+}
+
+impl<'a> Extras<'a> {
+    fn new(steps: &'a [Move]) -> Self {
+        Self {
+            ways: steps.iter().map(|step| step.way(false)).collect(),
+            seen: HashMap::new(),
+        }
+    }
+
+    fn hold(&mut self, step: &'a Move) -> bool {
+        let Some(files) = &step.extra else {
+            return true;
+        };
+        // Either one can be in its new place already.
+        let places = |file: &'a Path| {
+            std::iter::successors(Some(file), |at| self.ways.get(at).copied()).take(3)
+        };
+        *self.seen.entry(files).or_insert_with(|| {
+            places(&files[0]).any(|a| places(&files[1]).any(|b| a != b && same_content(a, b)))
+        })
+    }
 }
 
 /// The name a file has while others take the places in a circle.
@@ -723,14 +774,29 @@ fn explain(error: &io::Error) -> String {
 mod tests {
     use super::*;
     use crate::plan::Entry;
+    use crate::scan::Kind;
 
     fn step(from: PathBuf, to: PathBuf, item: usize) -> Entry {
         Entry {
             item,
-            state: crate::plan::State::Move,
+            state: plan::State::Move,
             moves: vec![(from, to)],
             unsure: None,
         }
+    }
+
+    /// The files of these steps as the preview read them.
+    fn items(entries: &[Entry]) -> Vec<Item> {
+        let read = |entry: &Entry| {
+            let path = &entry.moves[0].0;
+            let mut item = crate::facts::tests::item(path.to_str().unwrap(), Kind::Other, &[]);
+            if let Ok(meta) = fs::metadata(path) {
+                item.group.main.size = meta.len();
+                item.group.main.changed = meta.modified().unwrap();
+            }
+            item
+        };
+        entries.iter().map(read).collect()
     }
 
     struct Box {
@@ -762,12 +828,14 @@ mod tests {
                 .enumerate()
                 .map(|(item, (from, to))| step(self.at(from), self.at(to), item))
                 .collect();
+            let items = items(&entries);
             let plan = Plan {
                 entries,
                 problems: Vec::new(),
             };
             begin(
                 &plan,
+                &items,
                 self.folder.path(),
                 self.folder.path(),
                 keep,
@@ -971,12 +1039,14 @@ mod tests {
             step(place.at("a"), other.path().join("x/a"), 0),
             step(place.at("sub/b"), other.path().join("b"), 1),
         ];
+        let items = items(&entries);
         let plan = Plan {
             entries,
             problems: Vec::new(),
         };
         let mut run = begin(
             &plan,
+            &items,
             place.folder.path(),
             other.path(),
             false,
@@ -1020,6 +1090,62 @@ mod tests {
         fs::write(place.at("T/a"), "").unwrap();
         assert_eq!(place.go(&mut run).problems.len(), 1);
         assert_eq!(place.all(), ["T/a=", "a=a"]);
+    }
+
+    #[test]
+    fn a_change_since_the_preview_counts() {
+        let place = Box::new(&["a", "b"]);
+        let entries = vec![
+            step(place.at("a"), place.at("T/a"), 0),
+            step(place.at("b"), place.at("T/b"), 1),
+        ];
+        let items = items(&entries);
+        let plan = Plan {
+            entries,
+            problems: Vec::new(),
+        };
+        // The preview is on the screen while somebody writes.
+        fs::write(place.at("a"), "a new text").unwrap();
+        let (root, history) = (place.folder.path(), place.history.path());
+        let mut run = begin(&plan, &items, root, root, false, history).unwrap();
+        assert_eq!(place.go(&mut run).problems.len(), 1);
+        assert_eq!(place.all(), ["T/b=b", "a=a new text"]);
+    }
+
+    #[test]
+    fn an_extra_copy_only_goes_aside_while_the_other_one_is_there() {
+        for gone in [false, true] {
+            let place = Box::new(&["a", "b", "x"]);
+            for extra in ["a (1)", "b (1)"] {
+                fs::copy(place.at(&extra[..1]), place.at(extra)).unwrap();
+            }
+            let mut entries: Vec<_> = [
+                ("a", "T/a"),
+                ("a (1)", "Duplicates/a (1)"),
+                ("b (1)", "Duplicates/b (1)"),
+                // It takes the place that the original had.
+                ("x", "a"),
+            ]
+            .iter()
+            .enumerate()
+            .map(|(item, (from, to))| step(place.at(from), place.at(to), item))
+            .collect();
+            entries[1].state = plan::State::Extra(place.at("a"));
+            entries[2].state = plan::State::Extra(place.at("b"));
+            let items = items(&entries);
+            let plan = Plan {
+                entries,
+                problems: Vec::new(),
+            };
+            if gone {
+                fs::remove_file(place.at("b")).unwrap();
+            }
+            let (root, history) = (place.folder.path(), place.history.path());
+            let mut run = begin(&plan, &items, root, root, false, history).unwrap();
+            assert_eq!(place.go(&mut run).problems.len(), usize::from(gone));
+            assert!(place.at("Duplicates/a (1)").is_file() && place.at("T/a").is_file());
+            assert_eq!(place.at("b (1)").is_file(), gone);
+        }
     }
 
     #[test]
