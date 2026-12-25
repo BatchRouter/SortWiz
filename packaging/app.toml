@@ -10,6 +10,8 @@ SortWiz reads photos, music, films and documents, shows the new folders
 and names first, and then copies or moves the files. Every run can be
 undone."""
 git-libraries = ["BatchRouter/CoreWiz", "BatchRouter/CopyWiz"]
+# In no download, so a change there alone needs no new build.
+website = ["site"]
 
 [linux]
 categories = "Utility;FileTools;"
