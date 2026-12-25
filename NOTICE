@@ -1,0 +1,18 @@
+SortWiz
+Copyright (c) SortWiz contributors
+
+SortWiz is a BatchRouter project. https://batchrouter.com
+
+It uses the shared Wiz UI library from CoreWiz.
+https://github.com/BatchRouter/CoreWiz
+
+It copies files with the engine of CopyWiz.
+https://github.com/BatchRouter/CopyWiz
+
+The names of towns and countries come from GeoNames, https://www.geonames.org,
+and are used under the Creative Commons Attribution 4.0 license,
+https://creativecommons.org/licenses/by/4.0/.
+
+It reads sound with Symphonia, which is under the Mozilla Public License 2.0.
+Its source code, which was not changed, is at
+https://github.com/pdeljanov/Symphonia.

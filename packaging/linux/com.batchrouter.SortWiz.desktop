@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=SortWiz
+Comment=Sort files into folders by what is in them
+Exec=sortwiz
+Icon=com.batchrouter.SortWiz
+Terminal=false
+Categories=Utility;FileTools;
