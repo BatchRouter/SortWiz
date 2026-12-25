@@ -381,32 +381,114 @@ fn walk(steps: &[Move], back: bool, run: &Run, control: &Control) -> (Outcome, V
     }
     let mut done = vec![false; steps.len()];
     let mut synced = BTreeSet::new();
-    for (at, now) in order.into_iter().enumerate() {
-        let step = &steps[now];
-        let (from, to) = step.way(back);
+    let mut at = 0;
+    while at < order.len() {
+        // Files that trade places begin with one that steps aside, and end
+        // when it is back. There is no stopping in between.
+        let aside = Some(steps[order[at]].way(back).1).filter(|to| is_aside(to));
+        let end = aside.and_then(|aside| {
+            let mut rest = order[at..].iter();
+            rest.position(|step| steps[*step].way(back).0 == aside)
+        });
+        let now = &order[at..=at + end.unwrap_or(0)];
+        let part: Vec<&Move> = now.iter().map(|step| &steps[*step]).collect();
+        at += now.len();
         outcome.stopped |= control.stopped();
-        if outcome.stopped {
+        let is_cut_off = part.len() > 1 && aside.is_some_and(|to| fs::symlink_metadata(to).is_ok());
+        if outcome.stopped && !is_cut_off {
             // Some of the rest can have moved before a crash.
-            done[now] = !back && step.is_at(&step.to);
+            let moved = !back && has_moved(&part);
+            now.iter().for_each(|step| done[*step] = moved);
             continue;
         }
-        let result = one(step, back, run, control);
-        // A file that is in its new place anyway still needs the undo.
-        done[now] = result.is_ok() || !(back || run.keep) && step.is_at(&step.to);
+        let result = match part[..] {
+            [step] => one(step, back, run, control),
+            _ => circle(&part, back, run, control),
+        };
+        // A file that is in its new place anyway, or could not leave its other
+        // name, still needs the undo.
+        let moved = result.is_ok() || !(back || run.keep) && has_moved(&part);
+        now.iter().for_each(|step| done[*step] = moved);
         match result {
             Ok(()) => {
-                outcome.done += 1;
-                synced.extend(to.parent());
+                outcome.done += part.iter().filter(|step| !is_aside(&step.to)).count();
+                synced.extend(part.iter().filter_map(|step| step.way(back).1.parent()));
             }
             Err(_) if control.live.is_stopped() => outcome.stopped = true,
-            Err(reason) => outcome.problems.push((from.to_owned(), reason)),
+            Err(reason) => {
+                let stays = part.iter().map(|step| step.way(back).0);
+                let stays = stays.filter(|from| !is_aside(from));
+                let problems = stays.map(|from| (from.to_owned(), reason.clone()));
+                outcome.problems.extend(problems);
+            }
         }
-        control.files.0.store(at as u64 + 1, Ordering::Relaxed);
+        control.files.0.store(at as u64, Ordering::Relaxed);
     }
     for folder in synced {
         sync_folder(folder);
     }
     (outcome, done)
+}
+
+/// The name a file has while others take the places in a circle.
+fn is_aside(path: &Path) -> bool {
+    let name = scan::name(path);
+    name.starts_with(".sortwiz-") && name.ends_with(".part")
+}
+
+/// Whether a step, or a whole circle, was taken before. A circle that was cut
+/// off counts too.
+fn has_moved(steps: &[&Move]) -> bool {
+    match steps {
+        [step] => step.is_at(&step.to),
+        _ => fs::symlink_metadata(&steps[0].to).is_ok() || has_traded(steps, false),
+    }
+}
+
+/// Whether files have already traded places. If they all look the same, it
+/// counts as no.
+fn has_traded(steps: &[&Move], back: bool) -> bool {
+    let is_at_old = |step: &&Move| {
+        let from = step.way(back).0;
+        is_aside(from) || step.is_at(from)
+    };
+    steps[1..].iter().all(|step| step.is_at(step.way(back).1)) && !steps.iter().all(is_at_old)
+}
+
+/// Files that trade places. All of them move, or all keep their names.
+fn circle(steps: &[&Move], back: bool, run: &Run, control: &Control) -> Result<(), String> {
+    let gone = |path: &Path| fs::symlink_metadata(path).is_err();
+    let aside = steps[0].way(back).1;
+    let mut next = 0;
+    if !gone(aside) {
+        // It was cut off in here. The place that is free says after which step.
+        let free = steps.iter().position(|step| gone(step.way(back).0));
+        next = free.ok_or_else(|| still_aside(aside))? + 1;
+    } else if has_traded(steps, back) {
+        // It was done before the last time stopped.
+        return Ok(());
+    }
+    for (at, step) in steps.iter().enumerate().skip(next) {
+        if let Err(reason) = one(step, back, run, control) {
+            for step in steps[..at].iter().rev() {
+                let (from, to) = step.way(back);
+                let _ = rename_new(to, from);
+            }
+            return Err(if gone(aside) {
+                format!("It trades names with other files, and one could not move. {reason}")
+            } else {
+                still_aside(aside)
+            });
+        }
+    }
+    Ok(())
+}
+
+fn still_aside(aside: &Path) -> String {
+    format!(
+        "Another file took its name, so one file is still called {}.",
+        scan::name(aside)
+    )
 }
 
 /// The name of a copy that is not complete yet. Only this run uses it.
@@ -987,6 +1069,50 @@ mod tests {
     }
 
     #[test]
+    fn files_that_trade_places_all_move_or_all_stay() {
+        let place = Box::new(&["a", "b2", "c33"]);
+        let before = place.all();
+        let moves = [("a", "b2"), ("b2", "c33"), ("c33", "a")];
+        let circle = ["a=c33", "b2=a", "c33=b2"];
+        // One of them changes just before its turn.
+        let mut run = place.begin(&moves, false);
+        fs::write(place.at("b2"), "new text").unwrap();
+        let outcome = place.go(&mut run);
+        assert_eq!((outcome.done, outcome.problems.len()), (0, 3));
+        assert_eq!(place.all(), ["a=a", "b2=new text", "c33=c33"]);
+        assert_eq!(place.undo(&mut run).problems, []);
+        fs::write(place.at("b2"), "b2").unwrap();
+
+        // Cut off after each step, and then on, back, or on with a stop at once.
+        for cut in 0..=4 {
+            for next in ["on", "back", "stop"] {
+                let mut run = place.begin(&moves, false);
+                let steps = read_steps(&run, place.history.path()).unwrap().moves;
+                assert_eq!(steps.len(), 4);
+                for step in &steps[..cut] {
+                    rename_new(&step.from, &step.to).unwrap();
+                }
+                if next == "on" {
+                    assert_eq!(place.go(&mut run).problems, []);
+                    assert_eq!(place.all(), circle);
+                } else if next == "stop" {
+                    let control = Control::default();
+                    control.live.stop();
+                    let outcome = go(&mut run, true, place.history.path(), &control).unwrap();
+                    assert!(outcome.stopped);
+                    if cut == 0 {
+                        assert_eq!(place.all(), before);
+                    } else {
+                        assert_eq!(place.all(), circle);
+                    }
+                }
+                assert_eq!(place.undo(&mut run).problems, []);
+                assert_eq!(place.all(), before);
+            }
+        }
+    }
+
+    #[test]
     fn undo_knows_what_moved_before_a_crash_and_a_stop() {
         for keep in [false, true] {
             let place = Box::new(&["a", "b", "c"]);
@@ -1019,5 +1145,45 @@ mod tests {
         run.state = State::Undoing;
         assert_eq!(place.undo(&mut run).problems, []);
         assert_eq!(run.state, State::Undone);
+    }
+
+    #[test]
+    fn a_stop_waits_until_all_have_traded_places() {
+        let names: Vec<String> = (0..400).map(|at| format!("{at:03}")).collect();
+        let files: Vec<&str> = names.iter().map(String::as_str).collect();
+        let place = Box::new(&files);
+        let before = place.all();
+        let moves: Vec<_> = files
+            .chunks(2)
+            .flat_map(|two| [(two[0], two[1]), (two[1], two[0])])
+            .collect();
+        // The stop comes at another moment each time.
+        for _ in 0..20 {
+            let mut run = place.begin(&moves, false);
+            for back in [false, true] {
+                let control = Control::default();
+                std::thread::scope(|scope| {
+                    scope.spawn(|| {
+                        while control.files.0.load(Ordering::Relaxed) < 20
+                            && !control.live.is_stopped()
+                        {
+                            std::hint::spin_loop();
+                        }
+                        control.live.stop();
+                    });
+                    let history = place.history.path();
+                    let result = if back {
+                        undo(&mut run, history, &control)
+                    } else {
+                        go(&mut run, true, history, &control)
+                    };
+                    control.live.stop();
+                    result.unwrap();
+                });
+                assert!(!place.all().iter().any(|file| file.contains(".part")));
+            }
+            assert_eq!(place.undo(&mut run).problems, []);
+            assert_eq!(place.all(), before);
+        }
     }
 }
