@@ -1,0 +1,36 @@
+name: Build and release
+
+# The steps, packaging and tests are shared by all Wiz apps and live in CoreWiz:
+# https://github.com/BatchRouter/CoreWiz/blob/dev/packaging/README.md
+# packaging/app.toml holds what is different here. A version tag on main publishes the release.
+on:
+  pull_request:
+    branches: [dev, test, main]
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  app:
+    uses: BatchRouter/CoreWiz/.github/workflows/app.yml@0a5a06a99d9ded9a9414fe8dfd23efe149233ee7 # build-1.0.0
+    permissions:
+      actions: read
+      contents: write # Only the job that publishes a tag uses it.
+
+  # The names the branch rules of this repository ask for.
+  required:
+    name: ${{ matrix.name }}
+    needs: app
+    if: always() && github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    strategy:
+      matrix:
+        name: [Linux, Windows, macOS, Verify the release files]
+    steps:
+      - run: test "$RESULT" = success
+        env:
+          RESULT: ${{ needs.app.result }}
