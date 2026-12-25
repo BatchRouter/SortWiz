@@ -38,8 +38,11 @@ jobs:
           Start-Sleep 8
           Picture 1
           "running: $(!$p.HasExited) code: $($p.ExitCode)"
-          Start-Sleep 4
+          Click 950 710
+          Start-Sleep 5
           Picture 2
+          "after sorting:"
+          Get-ChildItem "$HOME/Messy" -Recurse -File | ForEach-Object { "  " + $_.FullName.Substring($HOME.Length) + " = " + (Get-Content $_.FullName -TotalCount 1) }
           Stop-Process $p
           Get-ChildItem "$HOME/Messy" -Recurse -File | ForEach-Object { $_.FullName.Substring($HOME.Length) }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
