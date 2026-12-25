@@ -33,7 +33,7 @@ Compare a file with [SHA256SUMS](https://github.com/BatchRouter/SortWiz/releases
 
 ## Quick start
 
-![SortWiz with a folder of mixed files and the folders they would go to](docs/sort.png)
+![SortWiz with a folder of mixed files and the folders they would go to](site/assets/sort.png)
 
 1. Drop a folder on the window, or choose one.
 2. Look at the preview. It shows every file with its new folder and name. Nothing has moved yet.
