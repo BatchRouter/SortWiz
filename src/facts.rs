@@ -496,7 +496,11 @@ pub mod tests {
 
     #[test]
     fn a_date_that_cannot_be_is_no_date() {
-        let after = |seconds| local(UNIX_EPOCH + Duration::from_secs(seconds));
+        // Windows cannot even hold the second one.
+        let after = |seconds| {
+            let time = UNIX_EPOCH.checked_add(Duration::from_secs(seconds));
+            time.and_then(local)
+        };
         assert!(after(1_700_000_000).is_some());
         assert_eq!(after(900_000_000_000_000), None);
         assert!(local(UNIX_EPOCH - Duration::from_secs(1_000_000_000)).is_some());

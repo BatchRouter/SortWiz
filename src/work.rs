@@ -1490,7 +1490,8 @@ mod tests {
     fn the_streams_of_a_file_are_found() {
         let place = Box::new(&["a"]);
         assert_eq!(extra_data(&place.at("a")), Vec::<String>::new());
-        fs::write(place.at("a:note"), "x").unwrap();
+        // Joined to the folder, `a:note` would be a file on drive A.
+        fs::write(format!("{}:note", place.at("a").display()), "x").unwrap();
         assert_eq!(extra_data(&place.at("a")), [":note:$DATA"]);
         fs::write(place.at("b"), "a").unwrap();
         assert!(loses(&place.at("a"), &place.at("b")));
