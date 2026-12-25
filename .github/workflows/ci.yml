@@ -34,7 +34,7 @@ jobs:
             $i.Save("$PWD/pictures/$name.png")
           }
           function Click($x, $y) { [U.M]::SetCursorPos($x, $y) | Out-Null; Start-Sleep -Milliseconds 300; [U.M]::mouse_event(2,0,0,0,[UIntPtr]::Zero); Start-Sleep -Milliseconds 80; [U.M]::mouse_event(4,0,0,0,[UIntPtr]::Zero) }
-          $p = Start-Process $exe -ArgumentList '"' + "$HOME/Messy" + '"' -PassThru
+          $p = Start-Process $exe -ArgumentList "$HOME/Messy" -PassThru
           Start-Sleep 8
           Picture 1
           "running: $(!$p.HasExited) code: $($p.ExitCode)"
