@@ -15,11 +15,11 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          gh release download v0.4.6 -R BatchRouter/SearchWiz -p searchwiz-windows-x64-portable.zip -D files
-          Expand-Archive files/searchwiz-windows-x64-portable.zip app
+          gh run download 51792925600 -R BatchRouter/SortWiz -n sortwiz-windows-x64 -D files
+          Expand-Archive files/sortwiz-windows-x64.zip app
           curl.exe -fsSL --retry 3 --max-time 300 -o mesa.7z https://github.com/pal1000/mesa-dist-win/releases/download/26.3.2/mesa3d-26.3.2-release-msvc.7z
           if ((Get-FileHash mesa.7z -Algorithm SHA256).Hash -ne 'c84f03ab5732298821e9d72c9d459f5301a1f1a98ce9a195f0e5fabfc8056d08') { throw 'Incorrect Mesa archive' }
-          $exe = (Get-ChildItem app -Recurse -Filter search*.exe).FullName
+          $exe = (Get-ChildItem app -Recurse -Filter sortwiz.exe).FullName
           7z e mesa.7z 'x64/opengl32.dll' 'x64/libgallium_wgl.dll' "-o$(Split-Path $exe)" -y | Out-Null
           $env:GALLIUM_DRIVER = 'llvmpipe'
           mkdir pictures, "$HOME/Messy" | Out-Null
@@ -34,10 +34,12 @@ jobs:
             $i.Save("$PWD/pictures/$name.png")
           }
           function Click($x, $y) { [U.M]::SetCursorPos($x, $y) | Out-Null; Start-Sleep -Milliseconds 300; [U.M]::mouse_event(2,0,0,0,[UIntPtr]::Zero); Start-Sleep -Milliseconds 80; [U.M]::mouse_event(4,0,0,0,[UIntPtr]::Zero) }
-          $p = Start-Process $exe -ArgumentList " " -PassThru
+          $p = Start-Process $exe -ArgumentList '"' + "$HOME/Messy" + '"' -PassThru
           Start-Sleep 8
           Picture 1
           "running: $(!$p.HasExited) code: $($p.ExitCode)"
+          Start-Sleep 4
+          Picture 2
           Stop-Process $p
           Get-ChildItem "$HOME/Messy" -Recurse -File | ForEach-Object { $_.FullName.Substring($HOME.Length) }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
