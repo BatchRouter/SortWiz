@@ -16,7 +16,7 @@ publish = false
 [dependencies]
 eframe = { version = "0.34.3", default-features = false, features = ["default_fonts", "glow", "accesskit"] }
 wiz-ui = { git = "https://github.com/BatchRouter/CoreWiz.git", rev = "64a64f0e54f3116f135537630ad5cd6723163912" }
-copywiz-core = { git = "https://github.com/BatchRouter/CopyWiz.git", rev = "dd3f0323593ff70b630db40aaa02c204a0351936" }
+copywiz-core = { git = "https://github.com/BatchRouter/CopyWiz.git", rev = "1fc198ab187bc354423012f5b585d677f6a4eb1c" }
 blake3 = "1.8"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 lofty = "0.26"
