@@ -12,7 +12,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use copywiz_core::{Live, Options};
+use copywiz_core::{CopyStrategy, Live, Options};
 use serde::{Deserialize, Serialize};
 use wiz_ui::transfer::Amount;
 
@@ -600,6 +600,9 @@ fn carry(step: &Move, back: bool, run: &Run, control: &Control) -> Result<(), St
         // One file at a time does not need more, and starts faster.
         threads: if step.size < (64 << 20) { 1 } else { 0 },
         live: Some(control.live.clone()),
+        // On Windows and macOS only the copy of the system takes the extra data along.
+        force_strategy: (!cfg!(target_os = "linux") && !extra_data(from).is_empty())
+            .then_some(CopyStrategy::OsCopy),
         ..Default::default()
     };
     let result = (|| {
@@ -616,6 +619,12 @@ fn carry(step: &Move, back: bool, run: &Run, control: &Control) -> Result<(), St
             .or_else(|_| File::open(&part))
             .and_then(|file| file.sync_all())
             .map_err(|error| explain(&error))?;
+        if !run.keep && loses(from, &part) {
+            return Err(
+                "Its tags or access rights would get lost on the way, so it was left where it is."
+                    .into(),
+            );
+        }
         if !step.is_at(from) {
             return Err("It changed while it was copied, so it was left where it is.".into());
         }
@@ -637,6 +646,73 @@ fn carry(step: &Move, back: bool, run: &Run, control: &Control) -> Result<(), St
         })?;
     }
     Ok(())
+}
+
+/// Whether the copy lacks something that a person can miss.
+fn loses(from: &Path, copy: &Path) -> bool {
+    /// Notes of the system or the browser, which come back or tell nothing about the file.
+    const NOTES: [&str; 9] = [
+        "security.selinux",
+        "security.ima",
+        "security.evm",
+        "user.xdg.origin.url",
+        "user.xdg.referrer.url",
+        "com.apple.provenance",
+        "com.apple.lastuseddate#PS",
+        "com.apple.macl",
+        ":Zone.Identifier:$DATA",
+    ];
+    let there = extra_data(copy);
+    extra_data(from)
+        .iter()
+        .any(|name| !there.contains(name) && !NOTES.contains(&name.as_str()))
+}
+
+/// The names of what a file has besides its content: tags, comments, access rights.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn extra_data(path: &Path) -> Vec<String> {
+    // Linux never has a longer list.
+    let mut names = vec![0u8; 1 << 16];
+    let length = rustix::fs::listxattr(path, &mut names[..]).unwrap_or(0);
+    names[..length]
+        .split(|byte| *byte == 0)
+        .filter(|name| !name.is_empty())
+        .map(|name| String::from_utf8_lossy(name).into_owned())
+        .collect()
+}
+
+/// The streams of a file on Windows, without the one that is its content.
+#[cfg(windows)]
+fn extra_data(path: &Path) -> Vec<String> {
+    use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
+    use windows_sys::Win32::Storage::FileSystem::{
+        FindClose, FindFirstStreamW, FindNextStreamW, FindStreamInfoStandard,
+        WIN32_FIND_STREAM_DATA,
+    };
+    let Ok(path) = wide(path) else {
+        return Vec::new();
+    };
+    let mut names = Vec::new();
+    // SAFETY: the path ends with a zero, `found` has the type that this kind of
+    // search fills in, and the search is closed once.
+    unsafe {
+        let mut found: WIN32_FIND_STREAM_DATA = std::mem::zeroed();
+        let into = (&raw mut found).cast();
+        let search = FindFirstStreamW(path.as_ptr(), FindStreamInfoStandard, into, 0);
+        if search == INVALID_HANDLE_VALUE {
+            return names;
+        }
+        loop {
+            let name = found.cStreamName.split(|letter| *letter == 0).next();
+            names.push(String::from_utf16_lossy(name.unwrap_or_default()));
+            if FindNextStreamW(search, (&raw mut found).cast()) == 0 {
+                break;
+            }
+        }
+        FindClose(search);
+    }
+    names.retain(|name| name != "::$DATA");
+    names
 }
 
 fn remove_copies(moves: &[Move], control: &Control) -> (Outcome, Vec<bool>) {
@@ -719,28 +795,30 @@ fn rename_reserved(from: &Path, to: &Path) -> io::Result<()> {
     })
 }
 
+/// A path as Windows wants it. Without this start it stops at 260 letters.
+#[cfg(windows)]
+fn wide(path: &Path) -> io::Result<Vec<u16>> {
+    use std::os::windows::ffi::OsStrExt;
+    let path = std::path::absolute(path)?;
+    let text = path.as_os_str().encode_wide();
+    let plain = path.to_string_lossy();
+    let start = if plain.starts_with(r"\\?\") {
+        ""
+    } else if plain.starts_with(r"\\") {
+        return Ok(r"\\?\UNC\"
+            .encode_utf16()
+            .chain(text.skip(2))
+            .chain([0])
+            .collect());
+    } else {
+        r"\\?\"
+    };
+    Ok(start.encode_utf16().chain(text).chain([0]).collect())
+}
+
 #[cfg(windows)]
 fn rename_free(from: &Path, to: &Path) -> io::Result<()> {
-    use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::Storage::FileSystem::{MOVEFILE_WRITE_THROUGH, MoveFileExW};
-    // Without this start a path stops at 260 letters.
-    let wide = |path: &Path| -> io::Result<Vec<u16>> {
-        let path = std::path::absolute(path)?;
-        let text = path.as_os_str().encode_wide();
-        let plain = path.to_string_lossy();
-        let start = if plain.starts_with(r"\\?\") {
-            ""
-        } else if plain.starts_with(r"\\") {
-            return Ok(r"\\?\UNC\"
-                .encode_utf16()
-                .chain(text.skip(2))
-                .chain([0])
-                .collect());
-        } else {
-            r"\\?\"
-        };
-        Ok(start.encode_utf16().chain(text).chain([0]).collect())
-    };
     let (from, to) = (wide(from)?, wide(to)?);
     // SAFETY: both strings end with a zero and live until the call returns.
     let done = unsafe { MoveFileExW(from.as_ptr(), to.as_ptr(), MOVEFILE_WRITE_THROUGH) };
@@ -1333,5 +1411,48 @@ mod tests {
         assert_eq!((outcome.done, outcome.problems.len()), (1, 1));
         assert!(place.at("in/a").is_file() && place.at("in/own/b").is_file());
         assert!(!place.at("out/a").exists());
+    }
+
+    /// The other disk is a real one here, `/dev/shm`.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_file_that_would_lose_its_tags_stays() {
+        use rustix::fs::{XattrFlags, setxattr};
+        let Ok(other) = tempfile::tempdir_in("/dev/shm") else {
+            return;
+        };
+        let place = Box::new(&["a", "b", "c"]);
+        let tag = |file: &str, name: &str| {
+            setxattr(place.at(file), name, b"x", XattrFlags::empty()).is_ok()
+        };
+        if !tag("a", "user.xdg.tags") || !tag("b", "user.xdg.origin.url") {
+            return;
+        }
+        let mut entries = Vec::new();
+        for (item, name) in ["a", "b", "c"].iter().enumerate() {
+            entries.push(step(place.at(name), other.path().join(name), item));
+        }
+        let items = items(&entries);
+        let plan = Plan {
+            entries,
+            problems: Vec::new(),
+        };
+        let (root, history) = (place.folder.path(), place.history.path());
+        let mut run = begin(&plan, &items, root, other.path(), false, history).unwrap();
+        let outcome = place.go(&mut run);
+        assert_eq!((outcome.done, outcome.problems.len()), (2, 1));
+        assert_eq!(place.all(), ["a=a"]);
+        assert_eq!(fs::read_dir(other.path()).unwrap().count(), 2);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn the_streams_of_a_file_are_found() {
+        let place = Box::new(&["a"]);
+        assert_eq!(extra_data(&place.at("a")), Vec::<String>::new());
+        fs::write(place.at("a:note"), "x").unwrap();
+        assert_eq!(extra_data(&place.at("a")), [":note:$DATA"]);
+        fs::write(place.at("b"), "a").unwrap();
+        assert!(loses(&place.at("a"), &place.at("b")));
     }
 }

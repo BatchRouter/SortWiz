@@ -73,7 +73,7 @@ You can also give files with certain words a folder of their own, for example ev
 
 ### Copy or move
 
-SortWiz can sort inside the folder, or copy or move everything to another one. Between two disks it copies with the engine of [CopyWiz](https://github.com/BatchRouter/CopyWiz), compares the copy with the original, and removes the original only then.
+SortWiz can sort inside the folder, or copy or move everything to another one. Between two disks it copies with the engine of [CopyWiz](https://github.com/BatchRouter/CopyWiz), compares the copy with the original, and removes the original only then. A file with tags or access rights that would get lost on the way stays where it is.
 
 It does not replace files. If a name is taken, the new file gets a number. Files with the same content go to a folder called Duplicates, or stay where they are if you prefer. SortWiz never deletes one.
 

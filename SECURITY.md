@@ -16,6 +16,6 @@ Say what you did, what happened and which version you used. If a file causes the
 
 ## What it does not protect
 
-Another program of your account that swaps a folder for a link in the moment between the check and the move is not stopped.
+Another program of your account that swaps a folder for a link in the moment between the check and the move is not stopped. When a file moves to another disk on Windows, it gets the access rights of its new folder.
 
 The keys for online services are saved as plain text in your settings folder. Other programs of your account can read them. SortWiz reads files from anywhere, so keep it up to date.
