@@ -11,7 +11,8 @@ use quick_xml::events::Event;
 use super::{Facts, Source};
 use crate::scan::{self, File};
 
-/// Larger files are only sorted by what is easy to find.
+/// Larger files are only sorted by their names, because reading one takes it
+/// whole into memory.
 const LARGE_PDF: u64 = 40 << 20;
 const SMALL: u64 = 4 << 20;
 
@@ -163,6 +164,9 @@ fn has_word(text: &str, word: &str) -> bool {
 }
 
 fn pdf(file: &File, facts: &mut Facts, text: &mut String) {
+    if file.size > LARGE_PDF {
+        return;
+    }
     let Ok(found) = lopdf::Document::load_metadata(&file.path) else {
         return;
     };
@@ -171,8 +175,7 @@ fn pdf(file: &File, facts: &mut Facts, text: &mut String) {
     if let Some((time, clock)) = found.creation_date.as_deref().and_then(pdf_date) {
         facts.date(time, clock, Source::Inside);
     }
-    if file.size <= LARGE_PDF
-        && let Ok(document) = lopdf::Document::load(&file.path)
+    if let Ok(document) = lopdf::Document::load(&file.path)
         && let Ok(found) = document.extract_text(&[1])
     {
         *text = found;
@@ -457,5 +460,26 @@ mod tests {
         assert_eq!(facts.known("author"), Some("Eva"));
         assert_eq!(facts.known("document type"), Some("Contracts"));
         assert_eq!(facts.by_time("date").as_deref(), Some("2024-07-12"));
+    }
+
+    #[test]
+    fn a_very_large_pdf_is_not_read() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("a.pdf");
+        let mut document = lopdf::Document::with_version("1.5");
+        let info = lopdf::dictionary! { "Title" => lopdf::Object::string_literal("Rent and more") };
+        let info = document.add_object(info);
+        document.trailer.set("Info", info);
+        document.save(&path).unwrap();
+        for (size, title) in [(LARGE_PDF, Some("Rent and more")), (LARGE_PDF + 1, None)] {
+            let mut facts = Facts::default();
+            let file = File {
+                size,
+                changed: std::time::SystemTime::now(),
+                path: path.clone(),
+            };
+            read(&file, &mut facts);
+            assert_eq!(facts.known("title"), title);
+        }
     }
 }
