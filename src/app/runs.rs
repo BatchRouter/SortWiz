@@ -5,7 +5,7 @@ use eframe::egui::{self, Align, Layout, Ui};
 use wiz_ui::transfer::{self, Transfer};
 use wiz_ui::{Button, Icon, icons};
 
-use super::{Job, Sorter, bar, parts};
+use super::{Ended, Job, Sorter, bar, parts};
 use crate::scan;
 use crate::work::{Run, State};
 
@@ -59,23 +59,18 @@ impl Sorter {
     pub(super) fn ended_page(&mut self, ui: &mut Ui) {
         let Some(ended) = &self.ended else { return };
         let (run, job) = (ended.run.clone(), ended.job);
-        let (title, text, problems) = match &ended.result {
-            Err(problem) => ("It did not work".to_owned(), problem.clone(), Vec::new()),
+        let title = title(ended);
+        let (text, problems) = match &ended.result {
+            Err(problem) => (problem.clone(), Vec::new()),
             Ok(outcome) => {
                 let done = parts::files(outcome.done);
-                let title = match (job, outcome.stopped) {
-                    (_, true) => "Stopped".to_owned(),
-                    (Job::Undo, _) => "Everything is back".to_owned(),
-                    _ if outcome.problems.is_empty() => "Sorted".to_owned(),
-                    _ => "Sorted, except some".to_owned(),
-                };
                 let verb = match job {
                     Job::Undo if run.keep => "copies are removed",
                     Job::Undo => "are where they were before",
                     _ if run.keep => "have a sorted copy",
                     _ => "are in their new folders",
                 };
-                (title, format!("{done} {verb}."), outcome.problems.clone())
+                (format!("{done} {verb}."), outcome.problems.clone())
             }
         };
         let undo = job != Job::Undo && run.state == State::Done;
@@ -95,7 +90,7 @@ impl Sorter {
                     palette.accent,
                 );
                 ui.add_space(10.0);
-                parts::heading(ui, &title);
+                parts::heading(ui, title);
                 ui.add_space(4.0);
                 ui.add(egui::Label::new(parts::muted(ui, text)).wrap());
                 ui.add_space(16.0);
@@ -197,6 +192,19 @@ impl Sorter {
     }
 }
 
+pub(super) fn title(ended: &Ended) -> &'static str {
+    let Ok(outcome) = &ended.result else {
+        return "It did not work";
+    };
+    match (ended.job, outcome.problems.is_empty()) {
+        _ if outcome.stopped => "Stopped",
+        (Job::Undo, true) => "Everything is back",
+        (Job::Undo, false) => "Put back, except some",
+        (_, true) => "Sorted",
+        (_, false) => "Sorted, except some",
+    }
+}
+
 fn describe(run: &Run) -> String {
     let when = DateTime::from_timestamp(run.id as i64, 0)
         .map(|time| {
@@ -208,7 +216,7 @@ fn describe(run: &Run) -> String {
     let what = if run.keep { "copied" } else { "sorted" };
     let state = match run.state {
         State::Open => " · cut off",
-        State::Undoing => " · only partly put back",
+        State::Undoing | State::Partly => " · only partly put back",
         State::Undone => " · put back",
         State::Done => "",
     };

@@ -79,7 +79,7 @@ It does not replace files. If a name is taken, the new file gets a number. Files
 
 ### Undo
 
-Every run is written down before the first file moves. History lists the runs and puts files back where they were. If the computer stops in the middle, SortWiz tells you at the next start and you can put back what was moved. A file that you changed after sorting stays where it is.
+Every run is written down before the first file moves. History lists the runs and puts files back where they were. If the computer stops in the middle, SortWiz tells you at the next start and you can put back what was moved. A file that you changed after sorting stays where it is. If a disk is not connected, you can try again later.
 
 ### Online services
 

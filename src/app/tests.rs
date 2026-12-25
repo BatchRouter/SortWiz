@@ -159,3 +159,19 @@ fn a_plan_that_takes_long_is_not_given_up() {
     window.frame(1000.0);
     assert!(stop.load(Ordering::Relaxed));
 }
+
+#[test]
+fn an_undo_with_problems_says_so() {
+    let mut window = window(&["a.zip", "b.zip"]);
+    window.until("the plan", |sorter| sorter.ready());
+    window.sorter.sort();
+    window.until("sorting", |sorter| sorter.ended.is_some());
+    fs::write(window.folder.path().join("Archives/a.zip"), "edited since").unwrap();
+    window.sorter.work(window.sorter.runs[0].clone(), Job::Undo);
+    window.until("putting back", |sorter| sorter.ended.is_some());
+    let ended = window.sorter.ended.as_ref().unwrap();
+    assert_eq!(runs::title(ended), "Put back, except some");
+    assert_eq!(window.sorter.runs[0].state, work::State::Partly);
+    // Nothing was cut off, so nothing asks for it at every start.
+    assert!(window.sorter.cut_off().is_none());
+}

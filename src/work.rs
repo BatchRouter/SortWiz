@@ -16,7 +16,7 @@ use copywiz_core::{Live, Options};
 use serde::{Deserialize, Serialize};
 use wiz_ui::transfer::Amount;
 
-use crate::plan::{Plan, key};
+use crate::plan::{Plan, key, same_content};
 use crate::scan;
 use crate::settings::write_new;
 
@@ -28,6 +28,8 @@ pub enum State {
     Done,
     /// Somebody asked for the old order, but that did not come to its end.
     Undoing,
+    /// Some files could not go back. It can be tried again.
+    Partly,
     Undone,
 }
 
@@ -274,12 +276,26 @@ impl Move {
     /// even seconds, and some only the local time.
     fn is_at(&self, path: &Path) -> bool {
         fs::symlink_metadata(path).is_ok_and(|meta| {
-            let apart = (changed(&meta) - self.changed).abs();
-            const HOUR: i64 = 3_600_000;
+            let apart = changed(&meta).abs_diff(self.changed);
+            const HOUR: u64 = 3_600_000;
             meta.is_file()
                 && meta.len() == self.size
-                && (apart <= 2000 || (apart - HOUR).abs() <= 2000)
+                && (apart <= 2000 || apart.abs_diff(HOUR) <= 2000)
         })
+    }
+
+    /// Whether both paths hold it, with the same content.
+    fn is_same(&self, a: &Path, b: &Path) -> bool {
+        self.is_at(a) && self.is_at(b) && (self.size == 0 || same_content(a, b))
+    }
+
+    /// From where to where.
+    fn way(&self, back: bool) -> (&Path, &Path) {
+        if back {
+            (&self.to, &self.from)
+        } else {
+            (&self.from, &self.to)
+        }
     }
 }
 
@@ -292,90 +308,112 @@ fn read_steps(run: &Run, history: &Path) -> Result<Steps, String> {
         })
 }
 
+/// Writes down which steps an undo still has to take back.
+fn save_steps(steps: &Steps, run: &Run, history: &Path) -> io::Result<()> {
+    write_new(&paths(history, run.id).1, &serde_json::to_vec(steps)?)
+}
+
 /// Moves the files of a run. It can be called again for one that stopped.
 pub fn go(run: &mut Run, tidy: bool, history: &Path, control: &Control) -> Result<Outcome, String> {
-    let steps = read_steps(run, history)?;
-    let outcome = walk(
-        steps.moves.iter().map(|step| (step, false)),
-        run.keep,
-        control,
-    );
+    let mut steps = read_steps(run, history)?;
+    let (outcome, done) = walk(&steps.moves, false, run, control);
     if tidy && !run.keep {
         let folders = steps.moves.iter().filter_map(|step| step.from.parent());
         remove_empty(folders, &run.root);
     }
+    // What stayed needs no undo.
+    let mut done = done.into_iter();
+    steps.moves.retain(|_| done.next() == Some(true));
     // Stopping is a decision. The rest stays where it is.
     run.state = State::Done;
-    save(run, history)
+    save_steps(&steps, run, history)
+        .and_then(|()| save(run, history))
         .map_err(|_| "The files are sorted, but the history could not be written.")?;
     Ok(outcome)
 }
 
 /// Brings the files back to where they were.
 pub fn undo(run: &mut Run, history: &Path, control: &Control) -> Result<Outcome, String> {
-    let steps = read_steps(run, history)?;
+    let mut steps = read_steps(run, history)?;
+    // An undo that was cut off can have removed the folder itself.
+    if run.state != State::Undoing && !run.target.is_dir() {
+        return Err(format!(
+            "The folder {} is not there. Connect its disk and try again.",
+            run.target.display()
+        ));
+    }
     run.state = State::Undoing;
     save(run, history).map_err(|_| "Could not write the history, so nothing was moved.")?;
-    let outcome = if run.keep {
+    let (outcome, done) = if run.keep {
         remove_copies(&steps.moves, control)
     } else {
-        walk(
-            steps.moves.iter().rev().map(|step| (step, true)),
-            false,
-            control,
-        )
+        walk(&steps.moves, true, run, control)
     };
     for folder in steps.made.iter().rev() {
         // Only an empty folder can be removed this way.
         let _ = fs::remove_dir(folder);
     }
     if !outcome.stopped {
-        run.state = State::Undone;
-        save(run, history)
-            .map_err(|_| "The files are back, but the history could not be written.")?;
+        run.state = if outcome.problems.is_empty() {
+            State::Undone
+        } else {
+            State::Partly
+        };
     }
+    let mut done = done.into_iter();
+    steps.moves.retain(|_| done.next() == Some(false));
+    save_steps(&steps, run, history)
+        .and_then(|()| save(run, history))
+        .map_err(|_| "The files are back, but the history could not be written.")?;
     Ok(outcome)
 }
 
-fn walk<'a>(
-    steps: impl ExactSizeIterator<Item = (&'a Move, bool)>,
-    keep: bool,
-    control: &Control,
-) -> Outcome {
+/// Takes the steps in their order, or from the last to the first. Also says
+/// for each step whether it is done.
+fn walk(steps: &[Move], back: bool, run: &Run, control: &Control) -> (Outcome, Vec<bool>) {
     let mut outcome = Outcome::default();
     control.files.1.store(steps.len() as u64, Ordering::Relaxed);
+    let mut order: Vec<usize> = (0..steps.len()).collect();
+    if back {
+        order.reverse();
+    }
+    let mut done = vec![false; steps.len()];
     let mut synced = BTreeSet::new();
-    for (at, (step, back)) in steps.enumerate() {
-        if control.stopped() {
-            outcome.stopped = true;
-            break;
+    for (at, now) in order.into_iter().enumerate() {
+        let step = &steps[now];
+        let (from, to) = step.way(back);
+        outcome.stopped |= control.stopped();
+        if outcome.stopped {
+            // Some of the rest can have moved before a crash.
+            done[now] = !back && step.is_at(&step.to);
+            continue;
         }
-        let (from, to) = if back {
-            (&step.to, &step.from)
-        } else {
-            (&step.from, &step.to)
-        };
-        match one(step, from, to, keep, control) {
-            Ok(()) => outcome.done += 1,
-            Err(_) if control.live.is_stopped() => {
-                outcome.stopped = true;
-                break;
+        let result = one(step, back, run, control);
+        // A file that is in its new place anyway still needs the undo.
+        done[now] = result.is_ok() || !(back || run.keep) && step.is_at(&step.to);
+        match result {
+            Ok(()) => {
+                outcome.done += 1;
+                synced.extend(to.parent());
             }
-            Err(reason) => outcome.problems.push((from.clone(), reason)),
+            Err(_) if control.live.is_stopped() => outcome.stopped = true,
+            Err(reason) => outcome.problems.push((from.to_owned(), reason)),
         }
-        synced.extend(to.parent().map(Path::to_owned));
         control.files.0.store(at as u64 + 1, Ordering::Relaxed);
     }
     for folder in synced {
-        sync_folder(&folder);
+        sync_folder(folder);
     }
-    outcome
+    (outcome, done)
 }
 
-fn one(step: &Move, from: &Path, to: &Path, keep: bool, control: &Control) -> Result<(), String> {
-    let same_name = key(from) == key(to);
-    if step.is_at(to) && !same_name && (keep || fs::symlink_metadata(from).is_err()) {
-        // It was moved before the last time stopped.
+fn one(step: &Move, back: bool, run: &Run, control: &Control) -> Result<(), String> {
+    let (from, to) = step.way(back);
+    // It was moved before the last time stopped, or it never left.
+    if step.is_at(to) && !run.keep && !step.is_at(from) {
+        return Ok(());
+    }
+    if (run.keep || back) && key(from) != key(to) && step.is_same(from, to) {
         return Ok(());
     }
     if !step.is_at(from) {
@@ -387,7 +425,7 @@ fn one(step: &Move, from: &Path, to: &Path, keep: bool, control: &Control) -> Re
     }
     // An empty file with our name is what a stop in the middle leaves.
     if step.size > 0
-        && !same_name
+        && key(from) != key(to)
         && fs::symlink_metadata(to).is_ok_and(|meta| meta.is_file() && meta.len() == 0)
     {
         let _ = fs::remove_file(to);
@@ -395,19 +433,20 @@ fn one(step: &Move, from: &Path, to: &Path, keep: bool, control: &Control) -> Re
     if let Some(folder) = to.parent() {
         fs::create_dir_all(folder).map_err(|error| explain(&error))?;
     }
-    if !keep {
+    if !run.keep {
         match rename_new(from, to) {
             Ok(()) => return Ok(()),
             Err(error) if error.kind() == ErrorKind::CrossesDevices => {}
             Err(error) => return Err(explain(&error)),
         }
     }
-    carry(step, from, to, keep, control)
+    carry(step, back, run, control)
 }
 
 /// To another disk, or a copy: the file gets its name when it is complete and
 /// checked. Only then the old one goes.
-fn carry(step: &Move, from: &Path, to: &Path, keep: bool, control: &Control) -> Result<(), String> {
+fn carry(step: &Move, back: bool, run: &Run, control: &Control) -> Result<(), String> {
+    let (from, to) = step.way(back);
     let part = to.with_file_name(format!(".sortwiz-{}.part", std::process::id()));
     let _ = fs::remove_file(&part);
     let options = Options {
@@ -440,7 +479,7 @@ fn carry(step: &Move, from: &Path, to: &Path, keep: bool, control: &Control) -> 
         let _ = fs::remove_file(&part);
         return result;
     }
-    if !keep {
+    if !run.keep {
         if let Some(folder) = to.parent() {
             sync_folder(folder);
         }
@@ -454,27 +493,37 @@ fn carry(step: &Move, from: &Path, to: &Path, keep: bool, control: &Control) -> 
     Ok(())
 }
 
-fn remove_copies(moves: &[Move], control: &Control) -> Outcome {
+fn remove_copies(moves: &[Move], control: &Control) -> (Outcome, Vec<bool>) {
     let mut outcome = Outcome::default();
     control.files.1.store(moves.len() as u64, Ordering::Relaxed);
+    let mut done = vec![false; moves.len()];
+    let gone = |step: &Move| fs::symlink_metadata(&step.to).is_err();
+    // When all of them are gone, their disk is more likely to be away.
+    let away = moves.iter().all(gone);
     for (at, step) in moves.iter().enumerate() {
         if control.stopped() {
             outcome.stopped = true;
             break;
         }
-        let gone = fs::symlink_metadata(&step.to).is_err();
         // The copy only goes while the original is there and both are untouched.
-        if gone
-            || (step.is_at(&step.to) && step.is_at(&step.from) && fs::remove_file(&step.to).is_ok())
-        {
+        done[at] = if gone(step) {
+            !away
+        } else {
+            step.is_same(&step.from, &step.to) && fs::remove_file(&step.to).is_ok()
+        };
+        if done[at] {
             outcome.done += 1;
         } else {
-            let reason = "It changed since it was copied, so it was left where it is.";
+            let reason = if away {
+                "It is not there any more."
+            } else {
+                "It changed since it was copied, so it was left where it is."
+            };
             outcome.problems.push((step.to.clone(), reason.into()));
         }
         control.files.0.store(at as u64 + 1, Ordering::Relaxed);
     }
-    outcome
+    (outcome, done)
 }
 
 /// Removes the folders the files came from, as far as nothing is left in them.
@@ -584,6 +633,15 @@ mod tests {
     use super::*;
     use crate::plan::Entry;
 
+    fn step(from: PathBuf, to: PathBuf, item: usize) -> Entry {
+        Entry {
+            item,
+            state: crate::plan::State::Move,
+            moves: vec![(from, to)],
+            unsure: None,
+        }
+    }
+
     struct Box {
         folder: tempfile::TempDir,
         history: tempfile::TempDir,
@@ -608,14 +666,10 @@ mod tests {
         }
 
         fn begin(&self, moves: &[(&str, &str)], keep: bool) -> Run {
-            let entries = moves
+            let entries: Vec<_> = moves
                 .iter()
-                .map(|(from, to)| Entry {
-                    item: 0,
-                    state: crate::plan::State::Move,
-                    moves: vec![(self.at(from), self.at(to))],
-                    unsure: None,
-                })
+                .enumerate()
+                .map(|(item, (from, to))| step(self.at(from), self.at(to), item))
                 .collect();
             let plan = Plan {
                 entries,
@@ -822,14 +876,12 @@ mod tests {
         };
         let place = Box::new(&["a", "sub/b"]);
         let before = place.all();
-        let entry = |from: &str, to: &str| Entry {
-            item: 0,
-            state: crate::plan::State::Move,
-            moves: vec![(place.at(from), other.path().join(to))],
-            unsure: None,
-        };
+        let entries = vec![
+            step(place.at("a"), other.path().join("x/a"), 0),
+            step(place.at("sub/b"), other.path().join("b"), 1),
+        ];
         let plan = Plan {
-            entries: vec![entry("a", "x/a"), entry("sub/b", "b")],
+            entries,
             problems: Vec::new(),
         };
         let mut run = begin(
@@ -867,5 +919,86 @@ mod tests {
         assert!(lock(folder.path()).is_err());
         drop(first);
         assert!(lock(folder.path()).is_ok());
+    }
+
+    #[test]
+    fn an_undo_that_could_not_do_all_can_be_tried_again() {
+        for keep in [false, true] {
+            let place = Box::new(&["in/a", "in/b"]);
+            let before = place.all();
+            let mut run = place.begin(&[("in/a", "usb/a"), ("in/b", "usb/b")], keep);
+            run.target = place.at("usb");
+            assert_eq!(place.go(&mut run).done, 2);
+            // The disk is away, and its folder with it.
+            fs::rename(place.at("usb"), place.at("away")).unwrap();
+            let control = Control::default();
+            assert!(undo(&mut run, place.history.path(), &control).is_err());
+            assert_eq!(run.state, State::Done);
+            // The folder is there, but not what was in it.
+            fs::create_dir(place.at("usb")).unwrap();
+            assert_eq!(place.undo(&mut run).problems.len(), 2);
+            assert_eq!(history(place.history.path())[0].state, State::Partly);
+            let _ = fs::remove_dir(place.at("usb"));
+            fs::rename(place.at("away"), place.at("usb")).unwrap();
+            assert_eq!(place.undo(&mut run).problems, []);
+            assert_eq!(history(place.history.path())[0].state, State::Undone);
+            let _ = fs::remove_dir(place.at("usb"));
+            assert_eq!(place.all(), before);
+        }
+    }
+
+    #[test]
+    fn a_copy_is_known_by_its_content() {
+        let place = Box::new(&["a", "b"]);
+        let mut run = place.begin(&[("a", "T/a"), ("b", "T/b")], true);
+        // The same size and time, but not the same file.
+        let time = fs::metadata(place.at("a")).unwrap().modified().unwrap();
+        let other = |path: &str| {
+            fs::create_dir_all(place.at("T")).unwrap();
+            fs::write(place.at(path), "X").unwrap();
+            let file = File::options().write(true).open(place.at(path)).unwrap();
+            file.set_modified(time).unwrap();
+        };
+        other("T/a");
+        let outcome = place.go(&mut run);
+        assert_eq!((outcome.done, outcome.problems.len()), (1, 1));
+        other("T/b");
+        assert_eq!(place.undo(&mut run).done, 0);
+        assert_eq!(place.all(), ["T/a=X", "T/b=X", "a=a", "b=b"]);
+    }
+
+    #[test]
+    fn undo_knows_what_moved_before_a_crash_and_a_stop() {
+        for keep in [false, true] {
+            let place = Box::new(&["a", "b", "c"]);
+            let before = place.all();
+            let moves = [("a", "T/a"), ("b", "T/b"), ("c", "T/c")];
+            let mut run = place.begin(&moves, keep);
+            assert_eq!(place.go(&mut run).done, 3);
+            if !keep {
+                fs::rename(place.at("T/c"), place.at("c")).unwrap();
+            }
+            // It goes on after a crash, and is stopped at once.
+            let control = Control::default();
+            control.live.stop();
+            let outcome = go(&mut run, true, place.history.path(), &control).unwrap();
+            assert!(outcome.stopped);
+            assert_eq!(place.undo(&mut run).problems, []);
+            assert_eq!((place.all(), run.state), (before, State::Undone));
+        }
+    }
+
+    #[test]
+    fn an_undo_that_was_cut_off_at_its_end_can_finish() {
+        let place = Box::new(&["a"]);
+        let mut run = place.begin(&[("a", "T/a")], false);
+        run.target = place.at("T");
+        assert_eq!(place.go(&mut run).done, 1);
+        // The file is back and the folder is gone, but nobody wrote it down.
+        fs::rename(place.at("T/a"), place.at("a")).unwrap();
+        fs::remove_dir(place.at("T")).unwrap();
+        run.state = State::Undoing;
+        assert_eq!(place.undo(&mut run).problems, []);
+        assert_eq!(run.state, State::Undone);
     }
 }

@@ -430,7 +430,7 @@ fn place(
     }
 }
 
-fn same_content(a: &Path, b: &Path) -> bool {
+pub fn same_content(a: &Path, b: &Path) -> bool {
     let size = |path: &Path| {
         fs::metadata(path)
             .ok()
