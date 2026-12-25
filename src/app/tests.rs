@@ -83,8 +83,7 @@ fn a_folder_is_sorted_and_put_back() {
     assert_eq!(window.sorter.tree.count(), 4);
     assert_eq!(window.sorter.staying().len(), 1);
     // Every tab and page can be drawn with files in it.
-    window.sorter.open = ["Photos", "Photos/2024", "Music"].map(str::to_owned).into();
-    window.sorter.tree.show(&window.sorter.open);
+    assert!(window.sorter.open.as_ref().unwrap().contains("Photos/2024"));
     window.sorter.writing.insert(Kind::Photo);
     window.sorter.settings.rules.push(Default::default());
     for tab in [Tab::Files, Tab::Staying, Tab::Folders] {
@@ -143,4 +142,20 @@ fn system_folders_are_not_opened() {
     assert!(window.sorter.problem.is_some());
     assert_eq!(window.sorter.root.as_deref(), Some(window.folder.path()));
     window.frame(1000.0);
+}
+
+#[test]
+fn a_plan_that_takes_long_is_not_given_up() {
+    let mut window = window(&["IMG_20240712_153012.jpg"]);
+    window.until("the plan", |sorter| sorter.ready());
+    let stop = Arc::new(AtomicBool::new(false));
+    window.sorter.wanted += 1;
+    window.sorter.planning = Some((window.sorter.wanted, stop.clone()));
+    window.frame(1000.0);
+    window.frame(1000.0);
+    assert!(!stop.load(Ordering::Relaxed));
+    // The settings changed, so this plan is not wanted any more.
+    window.sorter.wanted += 1;
+    window.frame(1000.0);
+    assert!(stop.load(Ordering::Relaxed));
 }

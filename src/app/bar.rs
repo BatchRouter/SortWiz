@@ -131,8 +131,8 @@ impl Sorter {
             .count();
         if extra > 0 {
             words.push(format!(
-                "{} go to {}",
-                parts::count(extra, "extra copy", "extra copies"),
+                "{} to {}",
+                parts::count(extra, "extra copy goes", "extra copies go"),
                 scan::DUPLICATES
             ));
         }

@@ -1,6 +1,6 @@
 //! The folders as they will be, for the preview.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashSet, VecDeque};
 use std::path::Path;
 
 use crate::plan::Plan;
@@ -36,6 +36,14 @@ pub struct Tree {
     pub rows: Vec<Row>,
 }
 
+fn join(path: &str, name: &str) -> String {
+    if path.is_empty() {
+        name.to_owned()
+    } else {
+        format!("{path}/{name}")
+    }
+}
+
 impl Tree {
     pub fn of(plan: &Plan, target: &Path) -> Self {
         let mut top = Node::default();
@@ -66,8 +74,28 @@ impl Tree {
         self.top.count
     }
 
-    /// Lists what can be seen. The first look opens the way down until there
-    /// is something to choose.
+    /// The folders to open at first: as many as fit in a window, the ones at
+    /// the top first.
+    pub fn first_look(&self) -> HashSet<String> {
+        const FITS: usize = 24;
+        let mut open = HashSet::new();
+        let mut rows = self.top.folders.len() + self.top.files.len();
+        let mut next = VecDeque::from([(String::new(), &self.top)]);
+        while let Some((path, node)) = next.pop_front() {
+            for (name, folder) in &node.folders {
+                let path = join(&path, name);
+                rows += folder.folders.len() + folder.files.len();
+                if rows > FITS {
+                    return open;
+                }
+                open.insert(path.clone());
+                next.push_back((path, folder));
+            }
+        }
+        open
+    }
+
+    /// Lists what can be seen.
     pub fn show(&mut self, open: &HashSet<String>) {
         fn list(
             node: &Node,
@@ -77,11 +105,7 @@ impl Tree {
             rows: &mut Vec<Row>,
         ) {
             for (name, folder) in &node.folders {
-                let path = if path.is_empty() {
-                    name.clone()
-                } else {
-                    format!("{path}/{name}")
-                };
+                let path = join(path, name);
                 let is_open = open.contains(&path);
                 rows.push(Row::Folder {
                     depth,
@@ -148,5 +172,14 @@ mod tests {
             })
             .collect();
         assert_eq!(names, ["0M", "1a", "21", "1b", "0top"]);
+        let all = ["M", "M/a", "M/b"].map(str::to_owned);
+        assert_eq!(tree.first_look(), HashSet::from(all));
+        // More than a window can show stays closed.
+        let many: Vec<_> = (0..30).map(|n| entry(&format!("M/{n}"))).collect();
+        let plan = Plan {
+            entries: many,
+            problems: vec![],
+        };
+        assert!(Tree::of(&plan, Path::new("/t")).first_look().is_empty());
     }
 }

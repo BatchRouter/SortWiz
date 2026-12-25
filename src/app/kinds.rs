@@ -67,8 +67,8 @@ impl Sorter {
             let mut choices: Vec<&str> = layouts.iter().map(|(name, _)| *name).collect();
             choices.push(OWN);
             let names = settings::names(kind);
-            ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing = egui::vec2(2.0, 0.0);
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = 0.0;
                 if let Some(at) = parts::choose(ui, Icon::Folder, now, &choices) {
                     match layouts.get(at) {
                         Some((_, pattern)) => {

@@ -132,13 +132,14 @@ impl Sorter {
                 }
             }
         });
-        if let Some((path, open)) = turned {
-            if open {
-                self.open.remove(&path)
+        if let Some((path, was_open)) = turned {
+            let open = self.open.get_or_insert_default();
+            if was_open {
+                open.remove(&path)
             } else {
-                self.open.insert(path)
+                open.insert(path)
             };
-            self.tree.show(&self.open);
+            self.tree.show(open);
         }
     }
 

@@ -122,7 +122,7 @@ pub struct Sorter {
     /// What the plan was made for, and what it should be made for.
     planned: u64,
     wanted: u64,
-    planning: Option<Arc<AtomicBool>>,
+    planning: Option<(u64, Arc<AtomicBool>)>,
 
     working: Option<Working>,
     ended: Option<Ended>,
@@ -132,8 +132,8 @@ pub struct Sorter {
 
     page: Page,
     tab: Tab,
-    /// The folders in the preview that are open.
-    open: HashSet<String>,
+    /// The folders in the preview that are open. None before the first look.
+    open: Option<HashSet<String>>,
     /// The kinds whose pattern the person writes.
     writing: HashSet<Kind>,
     options: SettingsState,
@@ -172,7 +172,7 @@ impl Sorter {
             closing: false,
             page: Page::Sort,
             tab: Tab::Folders,
-            open: HashSet::new(),
+            open: None,
             writing: HashSet::new(),
             options: SettingsState::default(),
             folders,
@@ -211,7 +211,7 @@ impl Sorter {
             return;
         }
         if self.root.as_ref() != Some(&folder) {
-            self.open.clear();
+            self.open = None;
             self.tab = Tab::Folders;
         }
         self.root = Some(folder);
@@ -282,7 +282,8 @@ impl Sorter {
                         self.planned = planned;
                         self.plan = plan;
                         self.tree = tree;
-                        self.tree.show(&self.open);
+                        let open = self.open.get_or_insert_with(|| self.tree.first_look());
+                        self.tree.show(open);
                     }
                 }
                 Message::Worked(run, result) => {
@@ -341,15 +342,18 @@ impl Sorter {
         if self.planned == self.wanted || !self.read {
             return;
         }
-        if let Some(stop) = &self.planning {
-            stop.store(true, Ordering::Relaxed);
+        if let Some((plan, stop)) = &self.planning {
+            // Only a plan that nobody wants any more is given up.
+            if *plan != self.wanted {
+                stop.store(true, Ordering::Relaxed);
+            }
             return;
         }
         let Some(target) = self.target().cloned() else {
             return;
         };
         let stop = Arc::new(AtomicBool::new(false));
-        self.planning = Some(stop.clone());
+        self.planning = Some((self.wanted, stop.clone()));
         let (wanted, items, settings) = (self.wanted, self.items.clone(), self.settings.clone());
         self.spawn(move || {
             let plan = plan::make(&items, &target, &settings, &stop);
