@@ -18,6 +18,8 @@ jobs:
     permissions:
       actions: read
       contents: write # Only the job that publishes a tag uses it.
+    with:
+      mac-files: ${{ vars.MAC_FILES }} # Our own Mac leaves its files there. Without the variable, GitHub's Macs build them.
 
   # The names the branch rules of this repository ask for.
   required:
