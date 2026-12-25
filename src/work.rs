@@ -334,6 +334,13 @@ fn save_steps(steps: &Steps, run: &Run, history: &Path) -> io::Result<()> {
 /// Moves the files of a run. It can be called again for one that stopped.
 pub fn go(run: &mut Run, tidy: bool, history: &Path, control: &Control) -> Result<Outcome, String> {
     let mut steps = read_steps(run, history)?;
+    // After a crash its disk can be away. Making the folder again would fill
+    // another disk.
+    let mut folders = run.target.ancestors();
+    let old = folders.find(|folder| !steps.made.iter().any(|made| made == folder));
+    if let Some(folder) = old.filter(|folder| !folder.is_dir()) {
+        return Err(away(folder));
+    }
     remove_parts(&steps, run);
     let (outcome, done) = walk(&steps.moves, false, run, control);
     if tidy && !run.keep {
@@ -351,15 +358,19 @@ pub fn go(run: &mut Run, tidy: bool, history: &Path, control: &Control) -> Resul
     Ok(outcome)
 }
 
+fn away(folder: &Path) -> String {
+    format!(
+        "The folder {} is not there. Connect its disk and try again.",
+        folder.display()
+    )
+}
+
 /// Brings the files back to where they were.
 pub fn undo(run: &mut Run, history: &Path, control: &Control) -> Result<Outcome, String> {
     let mut steps = read_steps(run, history)?;
     // An undo that was cut off can have removed the folder itself.
     if run.state != State::Undoing && !run.target.is_dir() {
-        return Err(format!(
-            "The folder {} is not there. Connect its disk and try again.",
-            run.target.display()
-        ));
+        return Err(away(&run.target));
     }
     run.state = State::Undoing;
     save(run, history).map_err(|_| "Could not write the history, so nothing was moved.")?;
@@ -1227,6 +1238,35 @@ mod tests {
             assert_eq!(place.go(&mut run).problems.len(), usize::from(gone));
             assert!(place.at("Duplicates/a (1)").is_file() && place.at("T/a").is_file());
             assert_eq!(place.at("b (1)").is_file(), gone);
+        }
+    }
+
+    #[test]
+    fn going_on_waits_for_the_disk() {
+        let place = Box::new(&["a.txt"]);
+        let disk = tempfile::tempdir().unwrap();
+        // One folder was there before the run, the other one was not.
+        fs::create_dir(disk.path().join("old")).unwrap();
+        for name in ["old", "new"] {
+            let target = disk.path().join(name);
+            let entries = vec![step(place.at("a.txt"), target.join("x/a.txt"), 0)];
+            let items = items(&entries);
+            let problems = Vec::new();
+            let plan = Plan { entries, problems };
+            let (root, history) = (place.folder.path(), place.history.path());
+            let mut run = begin(&plan, &items, root, &target, false, history).unwrap();
+            let away = disk.path().with_extension("away");
+            fs::rename(disk.path(), &away).unwrap();
+            let said = go(&mut run, true, history, &Control::default()).unwrap_err();
+            assert!(said.contains("Connect its disk"), "{said}");
+            assert!(!disk.path().exists());
+            assert_eq!(
+                (run.state, place.all()),
+                (State::Open, vec!["a.txt=a.txt".into()])
+            );
+            fs::rename(&away, disk.path()).unwrap();
+            assert_eq!(place.go(&mut run).done, 1);
+            place.undo(&mut run);
         }
     }
 
