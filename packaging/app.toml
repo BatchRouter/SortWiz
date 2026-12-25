@@ -1,0 +1,20 @@
+# What BuildWiz needs to know about SortWiz. All settings:
+# https://github.com/BatchRouter/BuildWiz#settings
+name = "SortWiz"
+id = "com.batchrouter.SortWiz"
+publisher = "BatchRouter <hello@batchrouter.com>"
+publisher-url = "https://batchrouter.com"
+summary = "Sort files into folders by what is in them"
+description = """
+SortWiz reads photos, music, films and documents, shows the new folders
+and names first, and then copies or moves the files. Every run can be
+undone."""
+git-libraries = ["BatchRouter/CoreWiz", "BatchRouter/CopyWiz"]
+
+[linux]
+categories = "Utility;FileTools;"
+needs = ["curl"]
+
+[windows]
+# Never change it: an update finds the installed copy by this id.
+id = "BA5B67AF-371F-43CD-884B-B66877AF9739"

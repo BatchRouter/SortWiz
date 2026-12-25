@@ -1,0 +1,70 @@
+{
+  "darksv/rusty-chromaprint": [
+    {
+      "files": {
+        "": "mit.txt"
+      },
+      "revisions": [
+        "97d67dfed02854ac5d5eaa9ac965b9abe3dff690"
+      ],
+      "note": "Published by darksv under the MIT license, without a copy of the text. The standard text is below."
+    }
+  ],
+  "dropbox/rust-alloc-no-stdlib": [
+    {
+      "files": {
+        "LICENSE": "alloc-no-stdlib-bsd.txt"
+      },
+      "revisions": [
+        "ae42d22078b98549e987d2f03d12df7b984fde47"
+      ]
+    }
+  ],
+  "gx0r/rrgeo": [
+    {
+      "files": {
+        "LICENSE-APACHE": "rrgeo-apache.txt",
+        "LICENSE-MIT": "rrgeo-mit.txt"
+      },
+      "revisions": [
+        "78b1bf4e74a1feacbe198ec01eaea00457665b23"
+      ],
+      "note": "Its list of places comes from GeoNames, https://www.geonames.org, under CC BY 4.0."
+    }
+  ],
+  "matklad/elapsed": [
+    {
+      "files": {
+        "": "mit.txt"
+      },
+      "revisions": [
+        null
+      ],
+      "note": "Published by Aleksey Kladov under the MIT license, without a copy of the text. The standard text is below."
+    }
+  ],
+  "pdeljanov/symphonia": [
+    {
+      "files": {
+        "LICENSE": "symphonia-mpl.txt"
+      },
+      "revisions": [
+        "6d533f26150953a882a6a111ebd13f0abf7129d5"
+      ],
+      "note": "The source code is at https://github.com/pdeljanov/Symphonia/tree/6d533f26150953a882a6a111ebd13f0abf7129d5. It was not changed."
+    }
+  ],
+  "serial-ata/lofty-rs": [
+    {
+      "files": {
+        "LICENSE-APACHE": "lofty-apache.txt",
+        "LICENSE-MIT": "lofty-mit.txt"
+      },
+      "revisions": [
+        "bdd04c1ee9e89ed1972a8eb9bf6320746748f896",
+        "2e7481b7d6fcea998e69be8e8d27ed9fab4910a9",
+        "0c9c8222fb78d870b3b7068645197cc16c63560d"
+      ]
+    }
+  ]
+}
