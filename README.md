@@ -4,6 +4,8 @@
 
 ## Install
 
+This is the first version. Its window has been tried on Linux. On Windows and macOS only the automatic tests have run, so try it on a copy of a folder first.
+
 Linux and macOS, in a terminal:
 
 ```sh
