@@ -1,11 +1,15 @@
-# What the shared build setup needs to know about SortWiz. All settings:
-# https://github.com/BatchRouter/CoreWiz/blob/dev/packaging/README.md
+# What BuildWiz needs to know about SortWiz. All settings:
+# https://github.com/BatchRouter/BuildWiz#settings
 name = "SortWiz"
+id = "com.batchrouter.SortWiz"
+publisher = "BatchRouter <hello@batchrouter.com>"
+publisher-url = "https://batchrouter.com"
 summary = "Sort files into folders by what is in them"
 description = """
 SortWiz reads photos, music, films and documents, shows the new folders
 and names first, and then copies or moves the files. Every run can be
 undone."""
+git-libraries = ["BatchRouter/CoreWiz", "BatchRouter/CopyWiz"]
 
 [linux]
 categories = "Utility;FileTools;"

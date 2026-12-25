@@ -1,7 +1,6 @@
 name: Build and release
 
-# The steps, packaging and tests are shared by all Wiz apps and live in CoreWiz:
-# https://github.com/BatchRouter/CoreWiz/blob/dev/packaging/README.md
+# The steps, packaging and package tests come from BuildWiz: https://github.com/BatchRouter/BuildWiz
 # packaging/app.toml holds what is different here. A version tag on main publishes the release.
 on:
   pull_request:
@@ -15,7 +14,7 @@ permissions:
 
 jobs:
   app:
-    uses: BatchRouter/CoreWiz/.github/workflows/app.yml@6c8e33a4cc8dbd2dc84cc71432d177c0a3d7b09a # build-1.0.0
+    uses: BatchRouter/BuildWiz/.github/workflows/app.yml@985d1a9b9dd2d0a57b2c9ad454feaaac9bab3d1f # v1.0.0
     permissions:
       actions: read
       contents: write # Only the job that publishes a tag uses it.
