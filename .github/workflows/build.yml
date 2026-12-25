@@ -15,7 +15,7 @@ permissions:
 
 jobs:
   app:
-    uses: BatchRouter/CoreWiz/.github/workflows/app.yml@0a5a06a99d9ded9a9414fe8dfd23efe149233ee7 # build-1.0.0
+    uses: BatchRouter/CoreWiz/.github/workflows/app.yml@6c8e33a4cc8dbd2dc84cc71432d177c0a3d7b09a # build-1.0.0
     permissions:
       actions: read
       contents: write # Only the job that publishes a tag uses it.
