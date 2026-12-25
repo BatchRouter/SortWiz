@@ -7,6 +7,8 @@ SortWiz reads photos, music, films and documents, shows the new folders
 and names first, and then copies or moves the files. Every run can be
 undone."""
 
+systems = ["linux-x64", "windows-x64"]
+
 [linux]
 categories = "Utility;FileTools;"
 needs = ["curl"]
