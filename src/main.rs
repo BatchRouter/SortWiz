@@ -38,10 +38,13 @@ fn usage() {
 }
 
 fn window(folder: Option<PathBuf>) {
+    let icon = eframe::icon_data::from_png_bytes(include_bytes!("../assets/sortwiz.png"))
+        .unwrap_or_default();
     let options = eframe::NativeOptions {
         viewport: wiz_ui::frameless(egui::ViewportBuilder::default())
             .with_app_id("com.batchrouter.SortWiz")
             .with_title(NAME)
+            .with_icon(icon)
             .with_resizable(true)
             .with_drag_and_drop(true)
             .with_inner_size([1040.0, 720.0])
