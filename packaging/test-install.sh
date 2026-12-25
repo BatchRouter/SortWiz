@@ -28,6 +28,13 @@ SH
 chmod +x "$stage/bin/curl"
 run() { env -u XDG_DATA_HOME HOME="$home" PATH="$stage/bin:/usr/bin:/bin:/usr/sbin:/sbin" sh "$root/install.sh" --version "v$version"; }
 
+# Half of the script does nothing.
+lines=$(wc -l < "$root/install.sh")
+for part in $((lines / 2)) $((lines - 1)); do
+    head -n "$part" "$root/install.sh" | HOME="$home" PATH="$stage/bin:/usr/bin:/bin" sh -s -- --version "v$version" 2>/dev/null || true
+    [[ -z "$(ls -A "$home")" ]]
+done
+
 run
 if [[ "$(uname -s)" == Darwin ]]; then
     program="$home/Applications/SortWiz.app/Contents/MacOS/sortwiz"
