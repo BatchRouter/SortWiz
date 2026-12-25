@@ -4,7 +4,7 @@
 
 ## Install
 
-This is the first version. Its window has been tried on Linux. On Windows and macOS only the automatic tests have run, so try it on a copy of a folder first.
+This is the first version. It has been used on Linux and has sorted a small folder on Windows. On macOS only the automatic tests have run. Try it on a copy of a folder first.
 
 Linux and macOS, in a terminal:
 
