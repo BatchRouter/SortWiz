@@ -201,9 +201,9 @@ pub fn clean(name: &str) -> String {
     while out.len() > LONGEST {
         out.pop();
     }
-    // Windows drops dots and spaces at the end without a word.
-    let kept = out.trim_end_matches(['.', ' ']).len();
-    out.truncate(kept);
+    // Windows drops dots and spaces at the end without a word, and a dot at the
+    // beginning hides the file on Linux and macOS.
+    let mut out = out.trim_matches(['.', ' ']).to_owned();
     if is_reserved(&out) {
         out.insert(0, '_');
     }
@@ -213,16 +213,19 @@ pub fn clean(name: &str) -> String {
 /// Marks that turn the direction of text or cannot be seen. A name can use them
 /// to look like something else.
 fn is_invisible(letter: char) -> bool {
-    matches!(letter, '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2060}'..='\u{2069}' | '\u{FEFF}')
+    matches!(letter, '\u{00AD}' | '\u{061C}' | '\u{200B}'..='\u{200F}' | '\u{2028}'..='\u{202E}' | '\u{2060}'..='\u{2069}' | '\u{FEFF}')
 }
 
 fn is_reserved(name: &str) -> bool {
     let stem = name.split('.').next().unwrap_or(name).trim_end();
     let stem = stem.to_ascii_uppercase();
+    let port = stem.strip_prefix("COM").or(stem.strip_prefix("LPT"));
     matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
-        || (stem.len() == 4
-            && (stem.starts_with("COM") || stem.starts_with("LPT"))
-            && stem.ends_with(|digit: char| digit.is_ascii_digit() && digit != '0'))
+        // Windows reads the small raised digits as digits too.
+        || port.is_some_and(|port| {
+            let mut letters = port.chars();
+            matches!(letters.next(), Some('1'..='9' | '¹' | '²' | '³')) && letters.next().is_none()
+        })
 }
 
 #[cfg(test)]
@@ -269,7 +272,7 @@ mod tests {
     #[test]
     fn text_from_a_file_makes_no_folders() {
         assert_eq!(fill("{artist}", &[("artist", "AC/DC")]).unwrap(), "AC-DC");
-        assert_eq!(fill("a/{x}", &[("x", "../../etc")]).unwrap(), "a/..-..-etc");
+        assert_eq!(fill("a/{x}", &[("x", "../../etc")]).unwrap(), "a/-..-etc");
         assert_eq!(fill("a/{x}/b", &[("x", "..")]).unwrap(), "a/b");
     }
 
@@ -278,7 +281,11 @@ mod tests {
         assert_eq!(clean("What? \"Yes\": <no>."), "What 'Yes'- no");
         assert_eq!(clean("con.txt"), "_con.txt");
         assert_eq!(clean("COM1"), "_COM1");
+        assert_eq!(clean("lpt²"), "_lpt²");
+        assert_eq!(clean("COM0"), "COM0");
         assert_eq!(clean("console"), "console");
+        assert_eq!(clean("...And You"), "And You");
+        assert_eq!(clean("a\u{61C}b\u{2028}c"), "a b c");
         assert_eq!(clean("photo\u{202E}gpj.exe"), "photo gpj.exe");
         assert_eq!(clean(" . "), "");
         let long = clean(&"å".repeat(300));
