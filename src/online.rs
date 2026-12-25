@@ -406,7 +406,7 @@ fn best_recording(answer: &Value, artist: &str, title: &str) -> Option<Song> {
             let album = group["primary-type"] == "Album" && plain && release["status"] != "Bootleg";
             let date = release["date"]
                 .as_str()
-                .filter(|date| date.len() >= 4)
+                .filter(|date| date.get(..4).is_some())
                 .unwrap_or("9999");
             // False sorts first.
             let rank = (!album, date.to_owned());
@@ -600,6 +600,7 @@ mod tests {
                 release("Hits", "Album", json!(["Compilation"]), "2017"),
                 release("Honey", "Album", json!([]), "2018-10-26"),
                 release("Honey again", "Album", json!([]), "2020"),
+                release("Broken date", "Album", json!([]), "199é"),
             ]),
         ]});
         let song = best_recording(&answer, "robyn", "honey").unwrap();

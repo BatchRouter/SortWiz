@@ -8,8 +8,9 @@ mod music;
 use std::collections::{BTreeMap, HashMap};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
 
-use chrono::{DateTime, Local, NaiveDateTime, Timelike};
+use chrono::{DateTime, Local, NaiveDateTime};
 
 use crate::names;
 use crate::place::Places;
@@ -250,13 +251,21 @@ fn read_one(group: &Group, media: &mut media::Reader) -> (Kind, Facts) {
     if let Some((time, clock)) = names::date(&stem) {
         facts.date(time, clock, Source::Name);
     }
-    let changed: DateTime<Local> = group.main.changed.into();
-    facts.date(
-        changed.naive_local().with_nanosecond(0).unwrap_or_default(),
-        true,
-        Source::Disk,
-    );
+    if let Some(time) = local(group.main.changed) {
+        facts.date(time, true, Source::Disk);
+    }
     (kind, facts)
+}
+
+/// `None` for a date that no calendar has. Some disks can hold one.
+fn local(time: SystemTime) -> Option<NaiveDateTime> {
+    const FAR: i64 = 100_000_000_000;
+    let seconds = match time.duration_since(UNIX_EPOCH) {
+        Ok(after) => i64::try_from(after.as_secs()).ok()?,
+        Err(before) => -i64::try_from(before.duration().as_secs()).ok()?,
+    };
+    let time = DateTime::from_timestamp(seconds, 0).filter(|_| seconds.abs() < FAR)?;
+    Some(time.with_timezone(&Local).naive_local())
 }
 
 fn film_or_series(stem: &str, facts: &mut Facts) -> Kind {
@@ -483,5 +492,13 @@ pub mod tests {
             kind("Robyn - Honey.mp3").1.fact("artist").as_deref(),
             Some("Robyn")
         );
+    }
+
+    #[test]
+    fn a_date_that_cannot_be_is_no_date() {
+        let after = |seconds| local(UNIX_EPOCH + Duration::from_secs(seconds));
+        assert!(after(1_700_000_000).is_some());
+        assert_eq!(after(900_000_000_000_000), None);
+        assert!(local(UNIX_EPOCH - Duration::from_secs(1_000_000_000)).is_some());
     }
 }
