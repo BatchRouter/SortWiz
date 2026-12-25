@@ -24,12 +24,12 @@ Both commands install SortWiz for your account only, and need no administrator r
 
 | System | Installer | Without installing |
 | --- | --- | --- |
+| Every system, with [ExeWiz](https://batchrouter.github.io/ExeWiz/) | [SortWiz-Setup.ewz](https://github.com/BatchRouter/SortWiz/releases/latest/download/SortWiz-Setup.ewz) |  |
 | Windows x64 | [Setup](https://github.com/BatchRouter/SortWiz/releases/latest/download/sortwiz-windows-x64-setup.exe) | [ZIP](https://github.com/BatchRouter/SortWiz/releases/latest/download/sortwiz-windows-x64.zip) |
 | Windows ARM64 | [Setup](https://github.com/BatchRouter/SortWiz/releases/latest/download/sortwiz-windows-arm64-setup.exe) | [ZIP](https://github.com/BatchRouter/SortWiz/releases/latest/download/sortwiz-windows-arm64.zip) |
-| macOS 11 or later | [Disk image](https://github.com/BatchRouter/SortWiz/releases/latest/download/sortwiz-macos-universal.dmg) | [Apple Silicon](https://github.com/BatchRouter/SortWiz/releases/latest/download/sortwiz-macos-apple-silicon.tar.gz), [Intel](https://github.com/BatchRouter/SortWiz/releases/latest/download/sortwiz-macos-intel.tar.gz) |
+| macOS 11 or later | [Disk image](https://github.com/BatchRouter/SortWiz/releases/latest/download/sortwiz-macos-universal.dmg), [Package](https://github.com/BatchRouter/SortWiz/releases/latest/download/sortwiz-macos-universal.pkg) | [Apple silicon](https://github.com/BatchRouter/SortWiz/releases/latest/download/sortwiz-macos-apple-silicon.tar.gz), [Intel](https://github.com/BatchRouter/SortWiz/releases/latest/download/sortwiz-macos-intel.tar.gz) |
 | Linux x64 | [DEB](https://github.com/BatchRouter/SortWiz/releases/latest/download/sortwiz-linux-x64.deb), [RPM](https://github.com/BatchRouter/SortWiz/releases/latest/download/sortwiz-linux-x64.rpm) | [AppImage](https://github.com/BatchRouter/SortWiz/releases/latest/download/sortwiz-linux-x64.AppImage), [tar.gz](https://github.com/BatchRouter/SortWiz/releases/latest/download/sortwiz-linux-x64.tar.gz) |
 | Linux ARM64 | [DEB](https://github.com/BatchRouter/SortWiz/releases/latest/download/sortwiz-linux-arm64.deb), [RPM](https://github.com/BatchRouter/SortWiz/releases/latest/download/sortwiz-linux-arm64.rpm) | [AppImage](https://github.com/BatchRouter/SortWiz/releases/latest/download/sortwiz-linux-arm64.AppImage), [tar.gz](https://github.com/BatchRouter/SortWiz/releases/latest/download/sortwiz-linux-arm64.tar.gz) |
-| Any of these with [ExeWiz](https://github.com/BatchRouter/ExeWiz) | [SortWiz-Setup.ewz](https://github.com/BatchRouter/SortWiz/releases/latest/download/SortWiz-Setup.ewz) | |
 
 Compare a file with [SHA256SUMS](https://github.com/BatchRouter/SortWiz/releases/latest/download/SHA256SUMS) before you open it. The programs are not signed by Microsoft or Apple, so Windows SmartScreen and macOS can warn about a file you downloaded with a browser. On Linux you need glibc 2.35 or later and OpenGL, and `curl` for the online services.
 
