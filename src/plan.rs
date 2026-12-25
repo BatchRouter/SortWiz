@@ -211,7 +211,6 @@ pub fn make(items: &[Item], target: &Path, settings: &Settings, stop: &AtomicBoo
             &mut written,
         ));
     }
-    drop(read);
     plan.problems = problems;
 
     // Numbers follow the time, in each folder on its own.
