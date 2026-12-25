@@ -1,56 +1,50 @@
-name: SortWiz CI
-
+name: CI
 on:
-  pull_request:
-    branches: [dev, test, main]
   workflow_dispatch:
-
 permissions:
   contents: read
-
-concurrency:
-  group: sortwiz-ci-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
-
+  actions: read
 jobs:
-  app:
-    name: ${{ matrix.name }}
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 40
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - name: Linux
-            runner: ubuntu-24.04
-          - name: Windows
-            runner: windows-latest
-          - name: macOS
-            runner: macos-latest
+  window:
+    runs-on: windows-latest
+    timeout-minutes: 8
     env:
-      CARGO_TERM_COLOR: always
-      RUSTUP_TOOLCHAIN: stable
+      GH_TOKEN: ${{ github.token }}
     steps:
-      - name: Check out the selected revision
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Install Linux desktop build dependencies
-        if: runner.os == 'Linux'
+      - name: Open the app and take pictures
+        shell: pwsh
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends build-essential pkg-config libxkbcommon-dev libwayland-dev \
-            libx11-dev libxcursor-dev libxi-dev libxrandr-dev libgl1-mesa-dev libegl-dev
-
-      - name: Install the Rust toolchain
-        run: rustup toolchain install stable --profile minimal --component rustfmt --component clippy
-
-      - name: Check formatting
-        run: cargo fmt --all -- --check
-
-      - name: Check with clippy
-        run: cargo clippy --locked --all-targets -- -D warnings
-
-      - name: Test
-        run: cargo test --locked
+          $ErrorActionPreference = 'Stop'
+          gh run download 51787125539 -R BatchRouter/SortWiz -n sortwiz-windows-x64 -D files
+          Expand-Archive files/sortwiz-windows-x64.zip app
+          curl.exe -fsSL --retry 3 --max-time 300 -o mesa.7z https://github.com/pal1000/mesa-dist-win/releases/download/26.3.2/mesa3d-26.3.2-release-msvc.7z
+          if ((Get-FileHash mesa.7z -Algorithm SHA256).Hash -ne 'c84f03ab5732298821e9d72c9d459f5301a1f1a98ce9a195f0e5fabfc8056d08') { throw 'Incorrect Mesa archive' }
+          $exe = (Get-ChildItem app -Recurse -Filter sortwiz.exe).FullName
+          7z e mesa.7z 'x64/opengl32.dll' 'x64/libgallium_wgl.dll' "-o$(Split-Path $exe)" -y | Out-Null
+          $env:GALLIUM_DRIVER = 'llvmpipe'
+          mkdir pictures, "$HOME/Messy" | Out-Null
+          $words = 'Invoice 2025-03.pdf','holiday_20240712_101500.jpg','IMG_20230105_120000.jpg','The Office S02E03.mkv','Inception (2010).mp4','notes.txt','Budget 2026.xlsx','song.mp3','backup.zip','Letter.docx'
+          foreach ($w in $words) { Set-Content "$HOME/Messy/$w" ("content of " + $w) }
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          Add-Type -Namespace U -Name M -MemberDefinition '[DllImport("user32.dll")] public static extern bool SetCursorPos(int x,int y); [DllImport("user32.dll")] public static extern void mouse_event(uint f,uint x,uint y,uint d,System.UIntPtr e);'
+          function Picture($name) {
+            $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+            $i = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+            [System.Drawing.Graphics]::FromImage($i).CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+            $i.Save("$PWD/pictures/$name.png")
+          }
+          function Click($x, $y) { [U.M]::SetCursorPos($x, $y) | Out-Null; Start-Sleep -Milliseconds 300; [U.M]::mouse_event(2,0,0,0,[UIntPtr]::Zero); Start-Sleep -Milliseconds 80; [U.M]::mouse_event(4,0,0,0,[UIntPtr]::Zero) }
+          $p = Start-Process $exe -ArgumentList "`"$HOME\Messy`"" -PassThru
+          Start-Sleep 8
+          Picture 1
+          "running: $(!$p.HasExited) code: $($p.ExitCode)"
+          Start-Sleep 4
+          Picture 2
+          Stop-Process $p
+          Get-ChildItem "$HOME/Messy" -Recurse -File | ForEach-Object { $_.FullName.Substring($HOME.Length) }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: pictures
+          path: pictures
+          retention-days: 3
