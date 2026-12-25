@@ -484,6 +484,7 @@ impl Sorter {
                     State::Same(path) | State::Extra(path) => {
                         format!("The same as {}.", self.short(path))
                     }
+                    State::Link(link) => scan::leads_out(link),
                     State::Move | State::Right => return None,
                 };
                 Some((item.group.main.path.clone(), why))

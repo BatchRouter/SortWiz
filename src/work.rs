@@ -573,6 +573,10 @@ fn one(step: &Move, back: bool, run: &Run, control: &Control) -> Result<(), Stri
         });
     }
     if let Some(folder) = to.parent() {
+        let base = if back { &run.root } else { &run.target };
+        if let Some(link) = scan::link_out(base, folder) {
+            return Err(scan::leads_out(&link));
+        }
         fs::create_dir_all(folder).map_err(|error| explain(&error))?;
     }
     if !run.keep {
@@ -1311,5 +1315,23 @@ mod tests {
             assert_eq!(place.undo(&mut run).problems, []);
             assert_eq!(place.all(), before);
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_that_came_after_the_preview_is_not_followed() {
+        let place = Box::new(&["in/a", "in/b", "out/x"]);
+        let moves = [("in/a", "in/T/a"), ("in/b", "in/U/b")];
+        let mut run = place.begin(&moves, false);
+        run.root = place.at("in");
+        run.target = place.at("in");
+        std::os::unix::fs::symlink(place.at("out"), place.at("in/T")).unwrap();
+        // One that stays inside is fine.
+        fs::create_dir(place.at("in/own")).unwrap();
+        std::os::unix::fs::symlink("own", place.at("in/U")).unwrap();
+        let outcome = place.go(&mut run);
+        assert_eq!((outcome.done, outcome.problems.len()), (1, 1));
+        assert!(place.at("in/a").is_file() && place.at("in/own/b").is_file());
+        assert!(!place.at("out/a").exists());
     }
 }

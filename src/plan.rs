@@ -25,6 +25,8 @@ pub enum State {
     Extra(PathBuf),
     /// The same, but it stays where it is.
     Same(PathBuf),
+    /// This folder on the way to its new place is a link that leads elsewhere.
+    Link(PathBuf),
     /// A fact the pattern needs is not known.
     Missing(String),
 }
@@ -131,7 +133,8 @@ struct Written {
 }
 
 impl Written {
-    fn folder(&mut self, base: &Path, parts: &[String]) -> PathBuf {
+    /// `Err` names a link that leads out of `base`.
+    fn folder(&mut self, base: &Path, parts: &[String]) -> Result<PathBuf, State> {
         let mut folder = base.to_owned();
         for part in parts {
             let wanted = folder.join(part);
@@ -154,9 +157,12 @@ impl Written {
             } else {
                 there.get(&key).cloned().unwrap_or(wanted)
             };
+            if let Some(link) = scan::link_out(base, &folder) {
+                return Err(State::Link(link));
+            }
             self.folders.insert(key, folder.clone());
         }
-        folder
+        Ok(folder)
     }
 }
 
@@ -325,7 +331,7 @@ fn wish(
         let original = items[original].group.main.path.clone();
         match settings.copies {
             Copies::Aside => {
-                let folder = written.folder(target, &[DUPLICATES.to_owned()]);
+                let folder = written.folder(target, &[DUPLICATES.to_owned()])?;
                 return Ok(Wish {
                     folder,
                     name: keep,
@@ -360,7 +366,7 @@ fn wish(
         .map_err(State::Missing)?;
     let numbered = name.facts().contains(&"number");
     Ok(Wish {
-        folder: written.folder(target, &parts),
+        folder: written.folder(target, &parts)?,
         name,
         numbered,
         state: State::Move,
@@ -635,5 +641,40 @@ mod tests {
         fs::create_dir_all(target.join("Other/x")).unwrap();
         fs::write(target.join("Other/x/b.x"), "else").unwrap();
         assert!(plan(&items, &target, &Settings::default())[2].starts_with("Same("));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_does_not_lead_out_of_the_target() {
+        let folder = tempfile::tempdir().unwrap();
+        let link = |to: &str, name: &str| {
+            std::os::unix::fs::symlink(folder.path().join(to), folder.path().join(name)).unwrap();
+        };
+        for name in ["in/Other", "in/Pictures of mine", "out"] {
+            fs::create_dir_all(folder.path().join(name)).unwrap();
+        }
+        link("out", "in/Other/x");
+        link("nowhere", "in/Fonts");
+        link("in/Pictures of mine", "in/Pictures");
+        link("in", "chosen");
+        let items = [
+            item("/x/a.x", Kind::Other, &[]),
+            item("/x/a.ttf", Kind::Font, &[]),
+            item("/x/a.png", Kind::Picture, &[]),
+            item("/x/a.y", Kind::Other, &[]),
+        ];
+        // The target itself can be a link, because somebody chose it.
+        for target in ["in", "chosen"] {
+            let target = folder.path().join(target);
+            assert_eq!(
+                plan(&items, &target, &Settings::default()),
+                [
+                    format!("Link({:?})", target.join("Other/x")),
+                    format!("Link({:?})", target.join("Fonts")),
+                    "Pictures/a.png".into(),
+                    "Other/y/a.y".into(),
+                ]
+            );
+        }
     }
 }

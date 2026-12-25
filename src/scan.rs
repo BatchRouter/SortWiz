@@ -225,6 +225,27 @@ pub fn refuse(folder: &Path) -> Option<String> {
     })
 }
 
+/// The first folder below `base` that is a link to a place outside of it. An
+/// unpacked archive can bring one along.
+pub fn link_out(base: &Path, folder: &Path) -> Option<PathBuf> {
+    let stays = |link: &Path| match (link.canonicalize(), base.canonicalize()) {
+        (Ok(link), Ok(base)) => link.starts_with(base),
+        _ => false,
+    };
+    folder
+        .ancestors()
+        .take_while(|part| *part != base)
+        .find(|part| fs::symlink_metadata(part).is_ok_and(|meta| meta.is_symlink()) && !stays(part))
+        .map(Path::to_owned)
+}
+
+pub fn leads_out(link: &Path) -> String {
+    format!(
+        "Its new folder {} is a link to another place, so it stays.",
+        link.display()
+    )
+}
+
 pub fn scan(root: &Path, deep: bool, stop: &AtomicBool, count: &AtomicU64) -> Found {
     let mut found = Found::default();
     let mut waiting = vec![root.to_owned()];
