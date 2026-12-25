@@ -316,6 +316,7 @@ fn save_steps(steps: &Steps, run: &Run, history: &Path) -> io::Result<()> {
 /// Moves the files of a run. It can be called again for one that stopped.
 pub fn go(run: &mut Run, tidy: bool, history: &Path, control: &Control) -> Result<Outcome, String> {
     let mut steps = read_steps(run, history)?;
+    remove_parts(&steps, run);
     let (outcome, done) = walk(&steps.moves, false, run, control);
     if tidy && !run.keep {
         let folders = steps.moves.iter().filter_map(|step| step.from.parent());
@@ -344,6 +345,7 @@ pub fn undo(run: &mut Run, history: &Path, control: &Control) -> Result<Outcome,
     }
     run.state = State::Undoing;
     save(run, history).map_err(|_| "Could not write the history, so nothing was moved.")?;
+    remove_parts(&steps, run);
     let (outcome, done) = if run.keep {
         remove_copies(&steps.moves, control)
     } else {
@@ -407,6 +409,20 @@ fn walk(steps: &[Move], back: bool, run: &Run, control: &Control) -> (Outcome, V
     (outcome, done)
 }
 
+/// The name of a copy that is not complete yet. Only this run uses it.
+fn part(run: &Run, to: &Path) -> PathBuf {
+    to.with_file_name(format!(".sortwiz-{}.part", run.id))
+}
+
+/// Removes what a power cut left of a copy.
+fn remove_parts(steps: &Steps, run: &Run) {
+    let ways = steps.moves.iter().flat_map(|step| [&step.from, &step.to]);
+    let parts: BTreeSet<PathBuf> = ways.map(|path| part(run, path)).collect();
+    for part in parts {
+        let _ = fs::remove_file(part);
+    }
+}
+
 fn one(step: &Move, back: bool, run: &Run, control: &Control) -> Result<(), String> {
     let (from, to) = step.way(back);
     // It was moved before the last time stopped, or it never left.
@@ -422,13 +438,6 @@ fn one(step: &Move, back: bool, run: &Run, control: &Control) -> Result<(), Stri
         } else {
             "It is not there any more.".into()
         });
-    }
-    // An empty file with our name is what a stop in the middle leaves.
-    if step.size > 0
-        && key(from) != key(to)
-        && fs::symlink_metadata(to).is_ok_and(|meta| meta.is_file() && meta.len() == 0)
-    {
-        let _ = fs::remove_file(to);
     }
     if let Some(folder) = to.parent() {
         fs::create_dir_all(folder).map_err(|error| explain(&error))?;
@@ -447,7 +456,7 @@ fn one(step: &Move, back: bool, run: &Run, control: &Control) -> Result<(), Stri
 /// checked. Only then the old one goes.
 fn carry(step: &Move, back: bool, run: &Run, control: &Control) -> Result<(), String> {
     let (from, to) = step.way(back);
-    let part = to.with_file_name(format!(".sortwiz-{}.part", std::process::id()));
+    let part = part(run, to);
     let _ = fs::remove_file(&part);
     let options = Options {
         verify: true,
@@ -806,10 +815,10 @@ mod tests {
         let place = Box::new(&["a", "b", "c"]);
         let before = place.all();
         let mut run = place.begin(&[("a", "T/a"), ("b", "T/b"), ("c", "T/c")], false);
-        // The computer stopped after one file and in the middle of the next.
+        // The computer stopped after one file and in the middle of a copy.
         fs::create_dir_all(place.at("T")).unwrap();
         fs::rename(place.at("a"), place.at("T/a")).unwrap();
-        fs::write(place.at("T/b"), "").unwrap();
+        fs::write(part(&run, &place.at("T/b")), "b").unwrap();
         let mut again = history(place.history.path()).remove(0);
         assert_eq!(again, run);
         assert_eq!(
@@ -919,6 +928,16 @@ mod tests {
         assert!(lock(folder.path()).is_err());
         drop(first);
         assert!(lock(folder.path()).is_ok());
+    }
+
+    #[test]
+    fn an_empty_file_is_not_written_over_either() {
+        let place = Box::new(&["a"]);
+        let mut run = place.begin(&[("a", "T/a")], false);
+        fs::create_dir_all(place.at("T")).unwrap();
+        fs::write(place.at("T/a"), "").unwrap();
+        assert_eq!(place.go(&mut run).problems.len(), 1);
+        assert_eq!(place.all(), ["T/a=", "a=a"]);
     }
 
     #[test]
