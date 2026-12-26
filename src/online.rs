@@ -10,10 +10,11 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant, SystemTime};
 
 use serde_json::Value;
+use wiz_base::save;
 
 use crate::facts::Item;
 use crate::scan::Kind;
-use crate::settings::{Online, write_new};
+use crate::settings::Online;
 use crate::sound;
 
 /// The key of the app for AcoustID, when the build has one.
@@ -124,7 +125,7 @@ impl Client {
             match answer {
                 Ok(value) => {
                     let _ = fs::create_dir_all(&self.cache);
-                    let _ = write_new(&file, value.to_string().as_bytes());
+                    let _ = save::replace(&file, value.to_string().as_bytes());
                     return Some(value);
                 }
                 Err(Trouble::Busy) => {}
