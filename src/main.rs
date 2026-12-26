@@ -53,7 +53,7 @@ fn window(folder: Option<PathBuf>) {
         persist_window: false,
         ..Default::default()
     };
-    let result = eframe::run_native(
+    let result = wiz_ui::start::run(
         NAME,
         options,
         Box::new(|creation| {
@@ -66,7 +66,7 @@ fn window(folder: Option<PathBuf>) {
         }),
     );
     if let Err(error) = result {
-        eprintln!("Could not start {NAME} ({error}).");
+        eprintln!("{error}");
         std::process::exit(1);
     }
 }
