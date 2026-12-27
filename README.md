@@ -133,7 +133,7 @@ To see changes in the window while you write them, use [live mode](https://githu
 
 ## The Wiz family
 
-[StartWiz](https://batchrouter.github.io/StartWiz/) shows all Wiz tools and installs several in one go. The window's design comes from [CoreWiz](https://batchrouter.github.io/CoreWiz/). [BatchRouter](https://batchrouter.com) makes them.
+[StartWiz](https://batchrouter.github.io/StartWiz/) shows all Wiz tools and installs several in one go. The window's design comes from [DesignWiz](https://batchrouter.github.io/DesignWiz/). [BatchRouter](https://batchrouter.com) makes them.
 
 ## License
 

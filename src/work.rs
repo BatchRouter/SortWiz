@@ -14,12 +14,12 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use copywiz_core::{CopyStrategy, Live, Options};
 use serde::{Deserialize, Serialize};
+use wiz_base::save;
 use wiz_ui::transfer::Amount;
 
 use crate::facts::Item;
 use crate::plan::{self, Plan, key, same_content};
 use crate::scan;
-use crate::settings::write_new;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -206,7 +206,7 @@ pub fn begin(
             files,
             state: State::Open,
         };
-        write_new(&paths(history, id).1, &serde_json::to_vec(&steps)?)?;
+        save::replace(&paths(history, id).1, &serde_json::to_vec(&steps)?)?;
         save(&run, history)?;
         Ok(run)
     };
@@ -224,7 +224,7 @@ pub fn begin(
 }
 
 fn save(run: &Run, history: &Path) -> io::Result<()> {
-    write_new(&paths(history, run.id).0, &serde_json::to_vec_pretty(run)?)?;
+    save::replace(&paths(history, run.id).0, &serde_json::to_vec_pretty(run)?)?;
     sync_folder(history);
     Ok(())
 }
@@ -328,7 +328,7 @@ fn read_steps(run: &Run, history: &Path) -> Result<Steps, String> {
 
 /// Writes down which steps an undo still has to take back.
 fn save_steps(steps: &Steps, run: &Run, history: &Path) -> io::Result<()> {
-    write_new(&paths(history, run.id).1, &serde_json::to_vec(steps)?)
+    save::replace(&paths(history, run.id).1, &serde_json::to_vec(steps)?)
 }
 
 /// Moves the files of a run. It can be called again for one that stopped.
