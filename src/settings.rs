@@ -4,6 +4,8 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
+use wiz_base::folders::{self as system, Base};
+use wiz_base::save;
 
 use crate::facts;
 use crate::pattern::{Pattern, Problem};
@@ -27,17 +29,19 @@ pub fn folders() -> Folders {
     let home = env(if cfg!(windows) { "USERPROFILE" } else { "HOME" });
     let under_home = |rest: &str| home.as_ref().map(|home| home.join(rest));
     let support = || under_home("Library/Application Support");
-    let (config, data, cache) = if cfg!(windows) {
+    // The system also finds a home folder when HOME is not set. The settings would
+    // move there, so it is asked only where a variable already names the place.
+    let xdg = cfg!(not(any(windows, target_os = "macos"))) && env("XDG_CONFIG_HOME").is_some();
+    let config = system::base(Base::Roaming).filter(|_| cfg!(windows) || home.is_some() || xdg);
+    let (data, cache) = if cfg!(windows) {
         (
-            env("APPDATA"),
             env("LOCALAPPDATA"),
             env("LOCALAPPDATA").map(|path| path.join("Cache")),
         )
     } else if cfg!(target_os = "macos") {
-        (support(), support(), under_home("Library/Caches"))
+        (support(), under_home("Library/Caches"))
     } else {
         (
-            env("XDG_CONFIG_HOME").or_else(|| under_home(".config")),
             env("XDG_DATA_HOME").or_else(|| under_home(".local/share")),
             env("XDG_CACHE_HOME").or_else(|| under_home(".cache")),
         )
@@ -291,7 +295,8 @@ impl Settings {
     pub fn save(&self, config: &Path) -> Result<(), String> {
         let write = || -> std::io::Result<()> {
             std::fs::create_dir_all(config)?;
-            write_new(
+            // Only this account can read a new file, which matters for the keys.
+            save::replace(
                 &config.join("settings.json"),
                 &serde_json::to_vec_pretty(self)?,
             )
@@ -299,22 +304,6 @@ impl Settings {
         write()
             .map_err(|_| "Could not save the settings. Check the free space on this disk.".into())
     }
-}
-
-/// Writes a file whole or not at all. Only this account can read it, because
-/// it can hold a person's keys and the names of their files.
-pub fn write_new(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    use std::io::Write;
-    let temporary = path.with_extension("new");
-    let mut options = std::fs::OpenOptions::new();
-    options.write(true).create(true).truncate(true);
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    let mut file = options.open(&temporary)?;
-    file.write_all(bytes)?;
-    file.sync_all()?;
-    drop(file);
-    std::fs::rename(temporary, path)
 }
 
 #[cfg(test)]
