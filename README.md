@@ -4,7 +4,7 @@
 
 ## Install
 
-This is the first version. It has been used on Linux and has sorted a small folder on Windows. On macOS only the automatic tests have run. Try it on a copy of a folder first.
+SortWiz has been used on Linux and has sorted a small folder on Windows. On macOS only the automatic tests have run. Try it on a copy of a folder first.
 
 Linux and macOS, in a terminal:
 
