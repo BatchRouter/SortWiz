@@ -4,7 +4,7 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use eframe::egui::{self, Frame, Key, Margin, Modifiers, Ui, vec2};
-use wiz_ui::{Button, Empty, Header, Icon, Notice, icons, motion};
+use wiz_ui::{Button, Empty, Header, Icon, Notice, NoticeAnswer, motion};
 
 use super::{Job, Page, Sorter, parts};
 
@@ -187,24 +187,18 @@ impl Sorter {
         let Some(run) = self.cut_off().cloned() else {
             return;
         };
-        ui.horizontal_wrapped(|ui| {
-            let accent = wiz_ui::palette(ui.ctx()).accent;
-            icons::show(ui, Icon::Warning, 14.0, accent);
-            ui.label(format!(
-                "Sorting {} was cut off.",
-                crate::scan::name(&run.root)
-            ));
-            if run.state == crate::work::State::Open
-                && ui.add(Button::quiet(Icon::Play, "Go on")).clicked()
-            {
-                self.work(run.clone(), Job::GoOn);
-            }
-            if ui
-                .add(Button::quiet(Icon::Back, "Put the files back"))
-                .clicked()
-            {
-                self.work(run, Job::Undo);
-            }
-        });
+        let text = format!("Sorting {} was cut off.", crate::scan::name(&run.root));
+        let open = run.state == crate::work::State::Open;
+        let notice = Notice::warning(&text);
+        let notice = if open {
+            notice.action("Go on").second_action("Put the files back")
+        } else {
+            notice.action("Put the files back")
+        };
+        match notice.show(ui) {
+            Some(NoticeAnswer::Action) if open => self.work(run, Job::GoOn),
+            Some(NoticeAnswer::Action | NoticeAnswer::Second) => self.work(run, Job::Undo),
+            _ => {}
+        }
     }
 }
