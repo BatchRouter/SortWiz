@@ -1,7 +1,7 @@
 //! What to do with each kind of file, and the person's own rules.
 
 use eframe::egui::{self, Align, Layout, Ui};
-use wiz_ui::{Button, Icon, icons};
+use wiz_ui::{Button, Icon, Notice, icons};
 
 use super::{Sorter, parts};
 use crate::facts::FACTS;
@@ -183,7 +183,7 @@ fn pattern(ui: &mut Ui, label: &str, text: &mut String) {
         if !text.trim().is_empty()
             && let Err(problem) = settings::read(text)
         {
-            parts::warning(ui, &problem.to_string());
+            Notice::warning(&problem.to_string()).show(ui);
         }
     });
 }
