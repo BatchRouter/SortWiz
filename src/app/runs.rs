@@ -3,7 +3,7 @@
 use chrono::{DateTime, Local};
 use eframe::egui::{self, Align, Layout, Ui};
 use wiz_ui::transfer::{self, Transfer};
-use wiz_ui::{Button, Icon, icons};
+use wiz_ui::{Button, Empty, Icon, icons};
 
 use super::{Ended, Job, Sorter, bar, parts};
 use crate::scan;
@@ -143,15 +143,13 @@ impl Sorter {
     }
 
     pub(super) fn history_page(&mut self, ui: &mut Ui) {
-        parts::heading(ui, "History");
-        ui.add_space(4.0);
         if self.runs.is_empty() {
-            ui.label(parts::muted(
-                ui,
-                "Folders you sort show up here, and you can put them back.",
-            ));
+            let text = "Folders you sort show up here, and you can put them back.";
+            Empty::new(Icon::Recent, "History", text).show(ui);
             return;
         }
+        parts::heading(ui, "History");
+        ui.add_space(4.0);
         let mut chosen: Option<(Run, Job)> = None;
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])

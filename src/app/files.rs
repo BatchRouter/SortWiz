@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use eframe::egui::{self, Align, CornerRadius, Layout, Rect, Sense, Ui, UiBuilder, pos2, vec2};
-use wiz_ui::{Button, Icon, icons};
+use wiz_ui::{Button, Icon, Notice, icons};
 
 use super::tree::Row;
 use super::{Sorter, Tab, parts};
@@ -17,15 +17,7 @@ const STEP: f32 = 18.0;
 impl Sorter {
     pub(super) fn preview(&mut self, ui: &mut Ui) {
         self.cut_off_note(ui);
-        if let Some(caution) = self.caution {
-            parts::warning(ui, caution);
-        }
-        for problem in &self.plan.problems {
-            parts::warning(ui, problem);
-        }
-        for note in &self.notes {
-            parts::warning(ui, note);
-        }
+        self.warnings(ui);
         let staying = self.staying();
         ui.horizontal(|ui| {
             let mut tab = |ui: &mut Ui, tab, icon, label: &str| {
@@ -54,6 +46,29 @@ impl Sorter {
             Tab::Folders => self.folder_list(ui),
             Tab::Files => self.file_list(ui),
         }
+    }
+
+    /// They scroll, so that a low window keeps the tabs below them.
+    fn warnings(&self, ui: &mut Ui) {
+        let found = self.plan.problems.iter().chain(&self.notes);
+        let mut texts = self
+            .caution
+            .into_iter()
+            .chain(found.map(String::as_str))
+            .peekable();
+        if texts.peek().is_none() {
+            return;
+        }
+        let room = (ui.available_height() * 0.4).max(wiz_ui::CONTROL_HEIGHT);
+        egui::ScrollArea::vertical()
+            .id_salt("warnings")
+            .max_height(room)
+            .min_scrolled_height(room)
+            .show(ui, |ui| {
+                for text in texts {
+                    Notice::warning(text).show(ui);
+                }
+            });
     }
 
     fn nothing(&self, ui: &mut Ui) {

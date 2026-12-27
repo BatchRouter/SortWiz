@@ -1,9 +1,10 @@
 //! The frame of the window: the header, the pages and the keyboard.
 
 use std::sync::atomic::Ordering;
+use std::time::Duration;
 
 use eframe::egui::{self, Frame, Key, Margin, Modifiers, Ui, vec2};
-use wiz_ui::{Button, Header, Icon, icons, motion};
+use wiz_ui::{Button, Empty, Header, Icon, Notice, icons, motion};
 
 use super::{Job, Page, Sorter, parts};
 
@@ -33,22 +34,13 @@ impl Sorter {
                 });
             });
         let frame = |fill, margin| Frame::new().fill(fill).inner_margin(Margin::same(margin));
-        if let Some(problem) = self.problem.clone() {
-            egui::Panel::top("sortwiz-problem")
+        if let Some(problem) = &self.problem {
+            let answer = egui::Panel::top("sortwiz-problem")
                 .frame(frame(palette.bg, 10))
-                .show_inside(ui, |ui| {
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui
-                            .add(Button::icon(Icon::Close, "Hide this message"))
-                            .clicked()
-                        {
-                            self.problem = None;
-                        }
-                        ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                            parts::warning(ui, &problem);
-                        });
-                    });
-                });
+                .show_inside(ui, |ui| Notice::warning(problem).dismissible().show(ui));
+            if answer.inner.is_some() {
+                self.problem = None;
+            }
         }
         let sorting = self.page == Page::Sort && self.working.is_none() && self.ended.is_none();
         let choosing = sorting && self.root.is_some();
@@ -155,23 +147,13 @@ impl Sorter {
 
     fn empty_page(&mut self, ui: &mut Ui) {
         self.cut_off_note(ui);
-        parts::centered(ui, 420.0, 0.2, |ui| {
-            let palette = wiz_ui::palette(ui.ctx());
-            icons::show(ui, Icon::Folder, 44.0, palette.accent);
-            ui.add_space(12.0);
-            parts::heading(ui, "Which folder needs sorting?");
-            ui.add_space(4.0);
-            let text =
-                "Drop it here or choose it. You see where every file goes before anything moves.";
-            ui.add(egui::Label::new(parts::muted(ui, text)).wrap());
-            ui.add_space(16.0);
-            if ui
-                .add(Button::primary(Icon::Folder, "Choose a folder"))
-                .clicked()
-            {
-                self.pick(false);
-            }
-        });
+        let text =
+            "Drop it here or choose it. You see where every file goes before anything moves.";
+        let empty = Empty::new(Icon::Folder, "Which folder needs sorting?", text);
+        let choose = empty.main_button("Choose a folder").show(ui);
+        if choose.is_some_and(|button| button.clicked()) {
+            self.pick(false);
+        }
     }
 
     fn reading_page(&mut self, ui: &mut Ui) {
@@ -180,28 +162,24 @@ impl Sorter {
         };
         let count = |count: &std::sync::atomic::AtomicU64| count.load(Ordering::Relaxed) as usize;
         let (found, read) = (count(&reading.found), count(&reading.read));
-        parts::centered(ui, 340.0, 0.3, |ui| {
-            parts::heading(ui, "Looking at your files");
-            ui.add_space(4.0);
-            let text = if read == 0 {
-                format!("{} found", parts::files(found))
-            } else {
-                format!(
-                    "{} of {} read",
-                    parts::files(read),
-                    parts::count(found, "file", "files")
-                )
-            };
-            ui.label(parts::muted(ui, text));
-            ui.add_space(12.0);
-            wiz_ui::activity_bar(ui);
-            ui.add_space(16.0);
-            if ui.add(Button::secondary(Icon::Close, "Cancel")).clicked() {
-                self.stop_reading();
-                self.run += 1;
-                self.root = None;
-            }
-        });
+        let text = if read == 0 {
+            format!("{} found", parts::files(found))
+        } else {
+            format!(
+                "{} of {} read",
+                parts::files(read),
+                parts::count(found, "file", "files")
+            )
+        };
+        // With animations off nothing else draws again, and the count would stand still.
+        ui.ctx().request_repaint_after(Duration::from_millis(66));
+        let empty = Empty::new(Icon::Folder, "Looking at your files", &text).loading();
+        let cancel = empty.button("Cancel").show(ui);
+        if cancel.is_some_and(|button| button.clicked()) {
+            self.stop_reading();
+            self.run += 1;
+            self.root = None;
+        }
     }
 
     /// Offers to finish what a crash or a power cut stopped.
