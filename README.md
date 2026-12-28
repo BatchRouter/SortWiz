@@ -46,6 +46,8 @@ To go back, open History and choose "Put the files back".
 
 ## Features
 
+In builds with DesignWiz 0.9 or later, settings groups have borders by default. To hide them in SortWiz and other compatible Wiz apps, turn off **Show settings borders** in [ShellWiz](https://batchrouter.github.io/ShellWiz/) under **Themes**.
+
 ### What it reads
 
 | Kind | Sorted by | Where that comes from |
