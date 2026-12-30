@@ -1,6 +1,6 @@
 [package]
 name = "sortwiz"
-version = "0.1.2"
+version = "0.1.3"
 edition = "2024"
 rust-version = "1.92"
 description = "Sort a folder full of files into folders by what is in them"
