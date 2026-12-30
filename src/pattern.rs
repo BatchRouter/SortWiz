@@ -220,7 +220,7 @@ fn is_reserved(name: &str) -> bool {
     let stem = name.split('.').next().unwrap_or(name).trim_end();
     let stem = stem.to_ascii_uppercase();
     let port = stem.strip_prefix("COM").or(stem.strip_prefix("LPT"));
-    matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+    matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$")
         // Windows reads the small raised digits as digits too.
         || port.is_some_and(|port| {
             let mut letters = port.chars();
@@ -280,6 +280,9 @@ mod tests {
     fn names_fit_every_system() {
         assert_eq!(clean("What? \"Yes\": <no>."), "What 'Yes'- no");
         assert_eq!(clean("con.txt"), "_con.txt");
+        assert_eq!(clean("conin$"), "_conin$");
+        assert_eq!(clean("ConOut$ .txt"), "_ConOut$ .txt");
+        assert_eq!(clean("CONOUT$2"), "CONOUT$2");
         assert_eq!(clean("COM1"), "_COM1");
         assert_eq!(clean("lpt²"), "_lpt²");
         assert_eq!(clean("COM0"), "COM0");

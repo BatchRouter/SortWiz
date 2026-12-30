@@ -372,6 +372,21 @@ pub fn undo(run: &mut Run, history: &Path, control: &Control) -> Result<Outcome,
     if run.state != State::Undoing && !run.target.is_dir() {
         return Err(away(&run.target));
     }
+    // A folder may have been replaced by a link since the sort. Check before
+    // removing partial files, copies or empty folders, and keep the run retryable.
+    for step in &steps.moves {
+        for (base, path) in [(&run.root, &step.from), (&run.target, &step.to)] {
+            if let Some(link) = path
+                .parent()
+                .and_then(|folder| scan::link_out(base, folder))
+            {
+                return Err(format!(
+                    "The folder {} now leads outside the sorted folders. Restore it and try again.",
+                    link.display()
+                ));
+            }
+        }
+    }
     run.state = State::Undoing;
     save(run, history).map_err(|_| "Could not write the history, so nothing was moved.")?;
     remove_parts(&steps, run);
@@ -381,6 +396,11 @@ pub fn undo(run: &mut Run, history: &Path, control: &Control) -> Result<Outcome,
         walk(&steps.moves, true, run, control)
     };
     for folder in steps.made.iter().rev() {
+        // An earlier undo may have completed all the moves in this folder.
+        // Its name is then only in made, not in the steps checked above.
+        if folder.starts_with(&run.target) && scan::link_out(&run.target, folder).is_some() {
+            continue;
+        }
         // Only an empty folder can be removed this way.
         let _ = fs::remove_dir(folder);
     }
@@ -560,15 +580,32 @@ fn part(run: &Run, to: &Path) -> PathBuf {
 
 /// Removes what a power cut left of a copy.
 fn remove_parts(steps: &Steps, run: &Run) {
-    let ways = steps.moves.iter().flat_map(|step| [&step.from, &step.to]);
-    let parts: BTreeSet<PathBuf> = ways.map(|path| part(run, path)).collect();
-    for part in parts {
-        let _ = fs::remove_file(part);
+    let ways = steps
+        .moves
+        .iter()
+        .flat_map(|step| [(&run.root, &step.from), (&run.target, &step.to)]);
+    let parts: BTreeSet<_> = ways.map(|(base, path)| (base, part(run, path))).collect();
+    for (base, part) in parts {
+        if let Some(folder) = part.parent()
+            && scan::link_out(base, folder).is_none()
+        {
+            let _ = fs::remove_file(part);
+        }
     }
 }
 
 fn one(step: &Move, back: bool, run: &Run, control: &Control) -> Result<(), String> {
     let (from, to) = step.way(back);
+    let source = if back { &run.target } else { &run.root };
+    if let Some(link) = from
+        .parent()
+        .and_then(|folder| scan::link_out(source, folder))
+    {
+        return Err(format!(
+            "Its source folder {} now leads elsewhere.",
+            link.display()
+        ));
+    }
     // It was moved before the last time stopped, or it never left.
     if step.is_at(to) && !run.keep && !step.is_at(from) {
         return Ok(());
@@ -765,7 +802,11 @@ fn remove_empty<'a>(folders: impl Iterator<Item = &'a Path>, root: &Path) {
     // The inner ones come last in this order.
     for folder in folders.into_iter().rev() {
         let mut folder = folder;
-        while folder != root && folder.starts_with(root) && fs::remove_dir(folder).is_ok() {
+        while folder != root
+            && folder.starts_with(root)
+            && scan::link_out(root, folder).is_none()
+            && fs::remove_dir(folder).is_ok()
+        {
             let Some(parent) = folder.parent() else { break };
             folder = parent;
         }
@@ -1433,6 +1474,49 @@ mod tests {
             assert_eq!(place.undo(&mut run).problems, []);
             assert_eq!(place.all(), before);
         }
+    }
+
+    #[test]
+    fn undo_does_not_remove_files_through_a_redirected_folder() {
+        let place = Box::new(&["a"]);
+        let mut run = place.begin(&[("a", "T/a")], true);
+        assert_eq!(place.go(&mut run).done, 1);
+        let outside = tempfile::tempdir().unwrap();
+        let other = outside.path().join("elsewhere");
+        fs::rename(place.at("T"), &other).unwrap();
+        let partial = part(&run, &other.join("a"));
+        fs::write(&partial, "unrelated").unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&other, place.at("T")).unwrap();
+        #[cfg(windows)]
+        {
+            // A directory junction exercises the same check without needing
+            // administrator rights or Windows developer mode for symlinks.
+            let junction = std::process::Command::new("powershell.exe")
+                .args(["-NoProfile", "-NonInteractive", "-Command"])
+                .arg("New-Item -ItemType Junction -Path $env:SORTWIZ_LINK -Target $env:SORTWIZ_FOLDER -ErrorAction Stop | Out-Null")
+                .env("SORTWIZ_LINK", place.at("T"))
+                .env("SORTWIZ_FOLDER", &other)
+                .status()
+                .unwrap();
+            assert!(junction.success());
+            assert_eq!(
+                place.at("T").canonicalize().unwrap(),
+                other.canonicalize().unwrap()
+            );
+        }
+        let result = undo(&mut run, place.history.path(), &Control::default());
+        assert!(result.unwrap_err().contains("outside"));
+        assert_eq!(run.state, State::Done);
+        assert_eq!(fs::read(other.join("a")).unwrap(), b"a");
+        assert_eq!(fs::read(&partial).unwrap(), b"unrelated");
+        #[cfg(unix)]
+        fs::remove_file(place.at("T")).unwrap();
+        #[cfg(windows)]
+        fs::remove_dir(place.at("T")).unwrap();
+        fs::remove_file(&partial).unwrap();
+        fs::rename(&other, place.at("T")).unwrap();
+        assert_eq!(place.undo(&mut run).done, 1);
     }
 
     #[cfg(unix)]

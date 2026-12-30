@@ -61,3 +61,5 @@ A file stays where it is when a fact outside of brackets is not known and there 
 ## Names that work everywhere
 
 A `/` inside a title does not make a folder, it becomes `-`. SortWiz takes out characters that Windows, macOS or Linux do not allow, and shortens very long names, so a sorted folder also fits on a USB stick.
+
+A Windows device name gets a leading underscore on every system. For example, `ConOut$.txt` becomes `_ConOut$.txt`.
