@@ -42,7 +42,7 @@ Compare a file with [SHA256SUMS](https://github.com/BatchRouter/SortWiz/releases
 3. Pick another way to sort for photos, music, films or any other kind on the left. The preview follows.
 4. Choose the button at the bottom to start.
 
-To go back, open History and choose "Put the files back". If a selected folder now leads elsewhere or a subfolder links outside the sorted folders, restore the original folder and try again.
+To go back, open History and choose "Put the files back". If a selected folder or its parent now leads elsewhere or a subfolder links outside the sorted folders, restore the original folder and try again. Older runs did not record where links led. If a folder was deliberately reached through a link, check its original location and restore the files manually.
 
 ## Features
 
