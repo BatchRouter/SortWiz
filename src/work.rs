@@ -66,6 +66,10 @@ struct Steps {
     moves: Vec<Move>,
     /// Folders that were not there before, the outer ones first.
     made: Vec<PathBuf>,
+    /// A link deliberately chosen as a root can be used again only while
+    /// it still leads to the same folder.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    root_links: Vec<(PathBuf, PathBuf)>,
 }
 
 /// What the window reads while the work goes on.
@@ -188,6 +192,7 @@ pub fn begin(
     let steps = Steps {
         moves,
         made: made.into_iter().collect(),
+        root_links: root_links(root, target)?,
     };
     let write = || -> io::Result<Run> {
         fs::create_dir_all(history)?;
@@ -331,9 +336,38 @@ fn save_steps(steps: &Steps, run: &Run, history: &Path) -> io::Result<()> {
     save::replace(&paths(history, run.id).1, &serde_json::to_vec(steps)?)
 }
 
+// link_out checks below a selected folder. The selected folder itself
+// can also have become a link since the plan was saved.
+fn root_links(root: &Path, target: &Path) -> Result<Vec<(PathBuf, PathBuf)>, String> {
+    let mut links = Vec::new();
+    for path in [root, target] {
+        match fs::symlink_metadata(path) {
+            Ok(meta) if meta.is_symlink() => {
+                let real = path.canonicalize().map_err(|_| away(path))?;
+                links.push((path.to_owned(), real));
+            }
+            Ok(_) => {}
+            Err(error) if error.kind() == ErrorKind::NotFound => {}
+            Err(_) => return Err(away(path)),
+        }
+    }
+    Ok(links)
+}
+
+fn check_roots(steps: &Steps, run: &Run) -> Result<(), String> {
+    if steps.root_links != root_links(&run.root, &run.target)? {
+        return Err(
+            "A selected folder now leads elsewhere. Restore the original folder and try again."
+                .into(),
+        );
+    }
+    Ok(())
+}
+
 /// Moves the files of a run. It can be called again for one that stopped.
 pub fn go(run: &mut Run, tidy: bool, history: &Path, control: &Control) -> Result<Outcome, String> {
     let mut steps = read_steps(run, history)?;
+    check_roots(&steps, run)?;
     // After a crash its disk can be away. Making the folder again would fill
     // another disk.
     let mut folders = run.target.ancestors();
@@ -368,6 +402,7 @@ fn away(folder: &Path) -> String {
 /// Brings the files back to where they were.
 pub fn undo(run: &mut Run, history: &Path, control: &Control) -> Result<Outcome, String> {
     let mut steps = read_steps(run, history)?;
+    check_roots(&steps, run)?;
     // An undo that was cut off can have removed the folder itself.
     if run.state != State::Undoing && !run.target.is_dir() {
         return Err(away(&run.target));
@@ -1476,6 +1511,56 @@ mod tests {
         }
     }
 
+    fn redirect(link: &Path, other: &Path) {
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(other, link).unwrap();
+        #[cfg(windows)]
+        {
+            // A directory junction exercises the same check without needing
+            // administrator rights or Windows developer mode for symlinks.
+            let junction = std::process::Command::new("powershell.exe")
+                .args(["-NoProfile", "-NonInteractive", "-Command"])
+                .arg("New-Item -ItemType Junction -Path $env:SORTWIZ_LINK -Target $env:SORTWIZ_FOLDER -ErrorAction Stop | Out-Null")
+                .env("SORTWIZ_LINK", link)
+                .env("SORTWIZ_FOLDER", other)
+                .status()
+                .unwrap();
+            assert!(junction.success());
+            assert_eq!(link.canonicalize().unwrap(), other.canonicalize().unwrap());
+        }
+    }
+
+    #[test]
+    fn a_redirected_root_stops_resume_and_undo_before_cleanup() {
+        let place = Box::new(&["a"]);
+        let mut run = place.begin(&[("a", "T/a")], true);
+        assert_eq!(place.go(&mut run).done, 1);
+        let outside = tempfile::tempdir().unwrap();
+        let other = outside.path().join("elsewhere");
+        fs::rename(place.folder.path(), &other).unwrap();
+        redirect(place.folder.path(), &other);
+        let history = place.history.path();
+        let control = Control::default();
+        assert!(
+            go(&mut run, true, history, &control)
+                .unwrap_err()
+                .contains("elsewhere")
+        );
+        assert!(
+            undo(&mut run, history, &control)
+                .unwrap_err()
+                .contains("elsewhere")
+        );
+        assert_eq!(run.state, State::Done);
+        assert_eq!(fs::read(other.join("T/a")).unwrap(), b"a");
+        #[cfg(unix)]
+        fs::remove_file(place.folder.path()).unwrap();
+        #[cfg(windows)]
+        fs::remove_dir(place.folder.path()).unwrap();
+        fs::rename(&other, place.folder.path()).unwrap();
+        assert_eq!(place.undo(&mut run).done, 1);
+    }
+
     #[test]
     fn undo_does_not_remove_files_through_a_redirected_folder() {
         let place = Box::new(&["a"]);
@@ -1486,25 +1571,7 @@ mod tests {
         fs::rename(place.at("T"), &other).unwrap();
         let partial = part(&run, &other.join("a"));
         fs::write(&partial, "unrelated").unwrap();
-        #[cfg(unix)]
-        std::os::unix::fs::symlink(&other, place.at("T")).unwrap();
-        #[cfg(windows)]
-        {
-            // A directory junction exercises the same check without needing
-            // administrator rights or Windows developer mode for symlinks.
-            let junction = std::process::Command::new("powershell.exe")
-                .args(["-NoProfile", "-NonInteractive", "-Command"])
-                .arg("New-Item -ItemType Junction -Path $env:SORTWIZ_LINK -Target $env:SORTWIZ_FOLDER -ErrorAction Stop | Out-Null")
-                .env("SORTWIZ_LINK", place.at("T"))
-                .env("SORTWIZ_FOLDER", &other)
-                .status()
-                .unwrap();
-            assert!(junction.success());
-            assert_eq!(
-                place.at("T").canonicalize().unwrap(),
-                other.canonicalize().unwrap()
-            );
-        }
+        redirect(&place.at("T"), &other);
         let result = undo(&mut run, place.history.path(), &Control::default());
         assert!(result.unwrap_err().contains("outside"));
         assert_eq!(run.state, State::Done);
