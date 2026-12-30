@@ -66,6 +66,10 @@ struct Steps {
     moves: Vec<Move>,
     /// Folders that were not there before, the outer ones first.
     made: Vec<PathBuf>,
+    /// All links in either selected path, including any existing parents
+    /// of a missing target. Older histories did not record this information.
+    #[serde(default)]
+    root_links: Option<Vec<(PathBuf, PathBuf)>>,
 }
 
 /// What the window reads while the work goes on.
@@ -188,6 +192,7 @@ pub fn begin(
     let steps = Steps {
         moves,
         made: made.into_iter().collect(),
+        root_links: Some(root_links(root, target)?),
     };
     let write = || -> io::Result<Run> {
         fs::create_dir_all(history)?;
@@ -331,9 +336,42 @@ fn save_steps(steps: &Steps, run: &Run, history: &Path) -> io::Result<()> {
     save::replace(&paths(history, run.id).1, &serde_json::to_vec(steps)?)
 }
 
+// link_out checks below a selected folder. Check every component at and
+// above it too. A missing child says nothing about links in its parents.
+fn root_links(root: &Path, target: &Path) -> Result<Vec<(PathBuf, PathBuf)>, String> {
+    let mut links = Vec::new();
+    for path in root.ancestors().chain(target.ancestors()) {
+        match fs::symlink_metadata(path) {
+            Ok(meta) if meta.is_symlink() => {
+                let real = path.canonicalize().map_err(|_| away(path))?;
+                links.push((path.to_owned(), real));
+            }
+            Ok(_) => {}
+            Err(error) if error.kind() == ErrorKind::NotFound => {}
+            Err(_) => return Err(away(path)),
+        }
+    }
+    Ok(links)
+}
+
+fn check_roots(steps: &Steps, run: &Run) -> Result<(), String> {
+    let current = root_links(&run.root, &run.target)?;
+    match &steps.root_links {
+        Some(saved) if *saved != current => Err(
+            "A selected folder or its parent now leads elsewhere. Restore the original folder and try again.".into(),
+        ),
+        None if !current.is_empty() => Err(format!(
+            "This older run did not record where the link {} led. No files were changed. Restore the original folders before retrying. If you selected a link on purpose, check the original location and put the files back manually.",
+            current[0].0.display()
+        )),
+        _ => Ok(()),
+    }
+}
+
 /// Moves the files of a run. It can be called again for one that stopped.
 pub fn go(run: &mut Run, tidy: bool, history: &Path, control: &Control) -> Result<Outcome, String> {
     let mut steps = read_steps(run, history)?;
+    check_roots(&steps, run)?;
     // After a crash its disk can be away. Making the folder again would fill
     // another disk.
     let mut folders = run.target.ancestors();
@@ -368,9 +406,25 @@ fn away(folder: &Path) -> String {
 /// Brings the files back to where they were.
 pub fn undo(run: &mut Run, history: &Path, control: &Control) -> Result<Outcome, String> {
     let mut steps = read_steps(run, history)?;
+    check_roots(&steps, run)?;
     // An undo that was cut off can have removed the folder itself.
     if run.state != State::Undoing && !run.target.is_dir() {
         return Err(away(&run.target));
+    }
+    // A folder may have been replaced by a link since the sort. Check before
+    // removing partial files, copies or empty folders, and keep the run retryable.
+    for step in &steps.moves {
+        for (base, path) in [(&run.root, &step.from), (&run.target, &step.to)] {
+            if let Some(link) = path
+                .parent()
+                .and_then(|folder| scan::link_out(base, folder))
+            {
+                return Err(format!(
+                    "The folder {} now leads outside the sorted folders. Restore it and try again.",
+                    link.display()
+                ));
+            }
+        }
     }
     run.state = State::Undoing;
     save(run, history).map_err(|_| "Could not write the history, so nothing was moved.")?;
@@ -381,6 +435,11 @@ pub fn undo(run: &mut Run, history: &Path, control: &Control) -> Result<Outcome,
         walk(&steps.moves, true, run, control)
     };
     for folder in steps.made.iter().rev() {
+        // An earlier undo may have completed all the moves in this folder.
+        // Its name is then only in made, not in the steps checked above.
+        if folder.starts_with(&run.target) && scan::link_out(&run.target, folder).is_some() {
+            continue;
+        }
         // Only an empty folder can be removed this way.
         let _ = fs::remove_dir(folder);
     }
@@ -560,15 +619,32 @@ fn part(run: &Run, to: &Path) -> PathBuf {
 
 /// Removes what a power cut left of a copy.
 fn remove_parts(steps: &Steps, run: &Run) {
-    let ways = steps.moves.iter().flat_map(|step| [&step.from, &step.to]);
-    let parts: BTreeSet<PathBuf> = ways.map(|path| part(run, path)).collect();
-    for part in parts {
-        let _ = fs::remove_file(part);
+    let ways = steps
+        .moves
+        .iter()
+        .flat_map(|step| [(&run.root, &step.from), (&run.target, &step.to)]);
+    let parts: BTreeSet<_> = ways.map(|(base, path)| (base, part(run, path))).collect();
+    for (base, part) in parts {
+        if let Some(folder) = part.parent()
+            && scan::link_out(base, folder).is_none()
+        {
+            let _ = fs::remove_file(part);
+        }
     }
 }
 
 fn one(step: &Move, back: bool, run: &Run, control: &Control) -> Result<(), String> {
     let (from, to) = step.way(back);
+    let source = if back { &run.target } else { &run.root };
+    if let Some(link) = from
+        .parent()
+        .and_then(|folder| scan::link_out(source, folder))
+    {
+        return Err(format!(
+            "Its source folder {} now leads elsewhere.",
+            link.display()
+        ));
+    }
     // It was moved before the last time stopped, or it never left.
     if step.is_at(to) && !run.keep && !step.is_at(from) {
         return Ok(());
@@ -765,7 +841,11 @@ fn remove_empty<'a>(folders: impl Iterator<Item = &'a Path>, root: &Path) {
     // The inner ones come last in this order.
     for folder in folders.into_iter().rev() {
         let mut folder = folder;
-        while folder != root && folder.starts_with(root) && fs::remove_dir(folder).is_ok() {
+        while folder != root
+            && folder.starts_with(root)
+            && scan::link_out(root, folder).is_none()
+            && fs::remove_dir(folder).is_ok()
+        {
             let Some(parent) = folder.parent() else { break };
             folder = parent;
         }
@@ -916,6 +996,10 @@ mod tests {
         }
 
         fn begin(&self, moves: &[(&str, &str)], keep: bool) -> Run {
+            self.begin_to(moves, keep, self.folder.path())
+        }
+
+        fn begin_to(&self, moves: &[(&str, &str)], keep: bool, target: &Path) -> Run {
             let entries: Vec<_> = moves
                 .iter()
                 .enumerate()
@@ -930,7 +1014,7 @@ mod tests {
                 &plan,
                 &items,
                 self.folder.path(),
-                self.folder.path(),
+                target,
                 keep,
                 self.history.path(),
             )
@@ -1433,6 +1517,140 @@ mod tests {
             assert_eq!(place.undo(&mut run).problems, []);
             assert_eq!(place.all(), before);
         }
+    }
+
+    fn redirect(link: &Path, other: &Path) {
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(other, link).unwrap();
+        #[cfg(windows)]
+        {
+            // A directory junction exercises the same check without needing
+            // administrator rights or Windows developer mode for symlinks.
+            let junction = std::process::Command::new("powershell.exe")
+                .args(["-NoProfile", "-NonInteractive", "-Command"])
+                .arg("New-Item -ItemType Junction -Path $env:SORTWIZ_LINK -Target $env:SORTWIZ_FOLDER -ErrorAction Stop | Out-Null")
+                .env("SORTWIZ_LINK", link)
+                .env("SORTWIZ_FOLDER", other)
+                .status()
+                .unwrap();
+            assert!(junction.success());
+            assert_eq!(link.canonicalize().unwrap(), other.canonicalize().unwrap());
+        }
+    }
+
+    #[test]
+    fn a_redirected_root_stops_resume_and_undo_before_cleanup() {
+        let place = Box::new(&["a"]);
+        let mut run = place.begin(&[("a", "T/a")], true);
+        assert_eq!(place.go(&mut run).done, 1);
+        let outside = tempfile::tempdir().unwrap();
+        let other = outside.path().join("elsewhere");
+        fs::rename(place.folder.path(), &other).unwrap();
+        redirect(place.folder.path(), &other);
+        let history = place.history.path();
+        let control = Control::default();
+        assert!(
+            go(&mut run, true, history, &control)
+                .unwrap_err()
+                .contains("elsewhere")
+        );
+        assert!(
+            undo(&mut run, history, &control)
+                .unwrap_err()
+                .contains("elsewhere")
+        );
+        assert_eq!(run.state, State::Done);
+        assert_eq!(fs::read(other.join("T/a")).unwrap(), b"a");
+        #[cfg(unix)]
+        fs::remove_file(place.folder.path()).unwrap();
+        #[cfg(windows)]
+        fs::remove_dir(place.folder.path()).unwrap();
+        fs::rename(&other, place.folder.path()).unwrap();
+        assert_eq!(place.undo(&mut run).done, 1);
+    }
+
+    #[test]
+    fn redirected_parent_stops_a_missing_target_and_a_completed_copy() {
+        for copied in [false, true] {
+            let place = Box::new(&["a"]);
+            let parent = place.at("parent");
+            let target = parent.join("sorted");
+            fs::create_dir(&parent).unwrap();
+            let mut run = place.begin_to(&[("a", "parent/sorted/a")], true, &target);
+            if copied {
+                assert_eq!(place.go(&mut run).done, 1);
+            }
+            let outside = tempfile::tempdir().unwrap();
+            let other = outside.path().join("elsewhere");
+            fs::rename(&parent, &other).unwrap();
+            redirect(&parent, &other);
+            let history = place.history.path();
+            let control = Control::default();
+            let saved = read_steps(&run, history).unwrap();
+            if copied {
+                let partial = part(&run, &target.join("a"));
+                fs::write(&partial, "unrelated").unwrap();
+                assert!(
+                    undo(&mut run, history, &control)
+                        .unwrap_err()
+                        .contains("elsewhere")
+                );
+                assert_eq!(fs::read(other.join("sorted/a")).unwrap(), b"a");
+                assert_eq!(fs::read(&partial).unwrap(), b"unrelated");
+                assert_eq!(run.state, State::Done);
+            } else {
+                assert!(
+                    go(&mut run, true, history, &control)
+                        .unwrap_err()
+                        .contains("elsewhere")
+                );
+                assert!(!other.join("sorted").exists());
+                assert_eq!(run.state, State::Open);
+            }
+            // Legacy runs cannot establish which folder the link used to select.
+            let mut legacy = serde_json::to_value(&saved).unwrap();
+            legacy.as_object_mut().unwrap().remove("root_links");
+            let legacy: Steps = serde_json::from_value(legacy).unwrap();
+            assert!(check_roots(&legacy, &run).unwrap_err().contains("manually"));
+        }
+    }
+
+    #[test]
+    fn intentionally_linked_parent_can_still_be_used_while_unchanged() {
+        let place = Box::new(&["a"]);
+        let elsewhere = tempfile::tempdir().unwrap();
+        redirect(&place.at("parent"), elsewhere.path());
+        let target = place.at("parent/sorted");
+        let mut run = place.begin_to(&[("a", "parent/sorted/a")], true, &target);
+        assert_eq!(place.go(&mut run).done, 1);
+        assert_eq!(fs::read(elsewhere.path().join("sorted/a")).unwrap(), b"a");
+        assert_eq!(place.undo(&mut run).done, 1);
+        assert!(!elsewhere.path().join("sorted").exists());
+    }
+
+    #[test]
+    fn undo_does_not_remove_files_through_a_redirected_folder() {
+        let place = Box::new(&["a"]);
+        let mut run = place.begin(&[("a", "T/a")], true);
+        assert_eq!(place.go(&mut run).done, 1);
+        let outside = tempfile::tempdir().unwrap();
+        let other = outside.path().join("elsewhere");
+        fs::rename(place.at("T"), &other).unwrap();
+        let partial = part(&run, &other.join("a"));
+        fs::write(&partial, "unrelated").unwrap();
+        redirect(&place.at("T"), &other);
+        let result = undo(&mut run, place.history.path(), &Control::default());
+        assert!(result.unwrap_err().contains("outside"));
+        assert_eq!(run.state, State::Done);
+        assert_eq!(fs::read(other.join("a")).unwrap(), b"a");
+        assert_eq!(fs::read(&partial).unwrap(), b"unrelated");
+        #[cfg(unix)]
+        fs::remove_file(place.at("T")).unwrap();
+        #[cfg(windows)]
+        fs::remove_dir(place.at("T")).unwrap();
+        fs::remove_file(&partial).unwrap();
+        fs::rename(&other, place.at("T")).unwrap();
+        assert_eq!(place.undo(&mut run).done, 1);
     }
 
     #[cfg(unix)]
