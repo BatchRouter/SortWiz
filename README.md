@@ -20,6 +20,8 @@ irm https://github.com/BatchRouter/SortWiz/releases/latest/download/install.ps1 
 
 Both commands install SortWiz for your account only, and need no administrator rights. They compare the download with the release's SHA-256 list. Read [install.sh](https://github.com/BatchRouter/SortWiz/releases/latest/download/install.sh) and [install.ps1](https://github.com/BatchRouter/SortWiz/releases/latest/download/install.ps1) first if you like. SortWiz is then in your Start menu or app menu.
 
+[View the SortWiz website](https://batchrouter.github.io/SortWiz/) · [Read the manual](https://batchrouter.github.io/DocWiz/sortwiz/)
+
 ### Downloads
 
 | System | Installer | Without installing |
